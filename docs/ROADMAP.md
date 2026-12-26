@@ -13,8 +13,8 @@ result, flag and cycle count (avrtest), and binutils in every opcode (tests/deco
   demo without a picture, a build that stops itself in an endless loop, and one for the development kit,
   which is now supported. Its display's select and reset are swapped, and the first byte sent tells.
 - **Arduboy FX:** the flash chip works (src/arduboy/w25q.c), and what a game writes there is saved after
-  the EEPROM. Four of the library's five files that need it play. The fifth shows a bar and never selects its
-  flash: open.
+  the EEPROM. The library's five files that need it all run. The chip starts with its select pin (PD1)
+  driven high, as the FX's bootloader leaves it: one game never makes the pin an output itself.
 - **Uzebox:** the 43 games of the RetroAchievements set ran 500 frames each, and all draw their picture.
   Three say they miss the SD card or a file on it.
 - Pictures and sound are the same on x86-64 and 64-bit ARM where both were run, and save states replay

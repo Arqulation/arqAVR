@@ -567,6 +567,12 @@ static void chipReset(struct Arduboy* a, uint8_t cause) {
 	s->spiFlagRead = s->adcFirst = false;
 	w25qSelect(&s->fx, &a->fxImage, &s->fxChanged, false, now, ARDUBOY_CLOCK);
 	s->cpu = (struct Avr) { .cycles = now, .sp = ARDUBOY_DATA - 1 };
+	if (a->fxImage.fitted) {
+		// The FX's bootloader runs before a game and has driven the flash's select, high; a game may count on
+		// the pin being an output
+		s->data[DDRD] |= 2;
+		s->data[PORTD] |= 2;
+	}
 	pinsNow(a, now);
 	schedule(a);
 }
@@ -583,6 +589,7 @@ void arduboyInit(struct Arduboy* a, const uint8_t* flash) {
 
 void arduboyFx(struct Arduboy* a, const uint8_t* data, size_t dataSize, const uint8_t* save, size_t saveSize) {
 	w25qFit(&a->fxImage, data, dataSize, save, saveSize);
+	chipReset(a, 1);
 }
 
 size_t arduboyStateSize(const struct Arduboy* a) {
