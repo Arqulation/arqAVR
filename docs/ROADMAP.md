@@ -8,23 +8,29 @@ the Uzebox (ATmega644).
 Games of both systems run, as measured on 2026-12-26. The CPU matches the instruction set manual in every
 result, flag and cycle count (avrtest), and binutils in every opcode (tests/decode.sh).
 
-- **Arduboy:** the 547 files of the library ran 1000 frames each. Ten that aren't for the FX (six titles) stay
-  blank or still and are to be looked at, and the FX's wait for its flash chip.
+- **Arduboy:** the 547 files of the library ran 1000 frames each. Those that stayed blank or still are
+  explained: level packs that ask for the earlier levels, a program that waits for a USB terminal, a sound
+  demo without a picture, a build that stops itself in an endless loop, and one for the development kit,
+  which is now supported. Its display's select and reset are swapped, and the first byte sent tells.
+- **Arduboy FX:** the flash chip works (src/arduboy/w25q.c), and what a game writes there is saved after
+  the EEPROM. Four of the library's five files that need it play. The fifth shows a bar and never selects its
+  flash: open.
 - **Uzebox:** the 43 games of the RetroAchievements set ran 500 frames each, and all draw their picture.
   Three say they miss the SD card or a file on it.
 - Pictures and sound are the same on x86-64 and 64-bit ARM where both were run, and save states replay
   exactly in both RetroAchievements sets.
 
-Left in milestone 1: those ten files; the sound listened to, and the timers tested by programs of our
-own (gcc-avr); the display's scan rate, then the blending option for games that flicker to make greys;
-the display's scrolling commands, the RGB LED, and the half-clock bit of timer 4.
+Left in milestone 1: the sound listened to, and the timers tested by programs of our own (gcc-avr); the
+display's scan rate, then the blending option for games that flicker to make greys; the display's
+scrolling commands, the RGB LED, and the half-clock bit of timer 4.
 
 Left in milestone 2: the SD card and SPI RAM; the sound listened to; the resistors' colours; seven games
 whose frame isn't 262 lines of 1820 cycles, and what the core tells the frontend of their rate; the
 picture's edges.
 
-Speed is the open question: a Uzebox game runs at 122 to 191 frames a second on the fast cores of the Pi
-5, RP5 and Classic, so an RK3566 may not reach 60 yet.
+Speed: a Uzebox game runs at about 430 to 610 frames a second on the fast cores of the RP5, Classic and
+Nova, 2.5 times what it did. The Uzebox's colour clock is a timer that wraps every cycle, and stepping
+through that was two thirds of the time. An RK3566 is still to be measured.
 
 ## Decisions
 

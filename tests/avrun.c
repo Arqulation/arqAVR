@@ -47,6 +47,7 @@ int main(int argc, char** argv) {
 			continue;
 		}
 		arduboyInit(&a, cart.flash);
+		arduboyFx(&a, cart.fxData, cart.fxDataSize, cart.fxSave, cart.fxSaveSize);
 		uint32_t pictures = 0, sounds = 0, last = 0;
 		unsigned changed = 0, heard = 0, lit = 0;
 		static uint8_t picture[64][128];

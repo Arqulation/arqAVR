@@ -9,7 +9,7 @@
 
 // The ATmega32U4's registers, by data address (data sheet, section 31)
 enum {
-	PINB = 0x23, PORTB = 0x25, PINC = 0x26, DDRC = 0x27, PORTC = 0x28, PIND = 0x29, PORTD = 0x2B, PINE = 0x2C, PINF = 0x2F, DDRF = 0x30, PORTF = 0x31,
+	PINB = 0x23, PORTB = 0x25, PINC = 0x26, DDRC = 0x27, PORTC = 0x28, PIND = 0x29, DDRD = 0x2A, PORTD = 0x2B, PINE = 0x2C, PINF = 0x2F, DDRF = 0x30, PORTF = 0x31,
 	TIFR0 = 0x35, TIFR1 = 0x36, TIFR3 = 0x38, TIFR4 = 0x39, PCIFR = 0x3B, EIFR = 0x3C, EIMSK = 0x3D, EECR = 0x3F, EEDR = 0x40, EEARL = 0x41,
 	EEARH = 0x42, GTCCR = 0x43, TCCR0A = 0x44, TCCR0B = 0x45, TCNT0 = 0x46, OCR0A = 0x47, OCR0B = 0x48, PLLCSR = 0x49, SPCR = 0x4C, SPSR = 0x4D,
 	SPDR = 0x4E, PLLFRQ = 0x52, SMCR = 0x53, MCUSR = 0x54, WDTCSR = 0x60, PCICR = 0x68, EICRB = 0x6A, PCMSK0 = 0x6B, TIMSK0 = 0x6E, TIMSK1 = 0x6F,
@@ -238,6 +238,7 @@ static void spiSend(struct Arduboy* a, uint8_t v) {
 		d[SPSR] |= 0x40;  // a write while one is being sent is lost
 		return;
 	}
+	d[SPDR] = a->s.spiIn;
 	if (a->s.spiFlagRead) {
 		d[SPSR] &= 0x3F;
 	}
@@ -262,8 +263,9 @@ static void spiSend(struct Arduboy* a, uint8_t v) {
 			ssdCommand(&a->s.display, v);
 		}
 	}
-	// Nothing on the bus answers
-	d[SPDR] = 0xFF;
+	// Only the FX's flash answers. Its select is PD1; the display's may be low as well, and a game sends it
+	// pictures that way as they come from the flash
+	a->s.spiIn = a->fxImage.fitted && a->s.fx.selected ? w25qByte(&a->s.fx, &a->fxImage, &a->s.fxChanged, v, now) : 0xFF;
 }
 
 static uint8_t inputs(const struct Arduboy* a, uint16_t pin) {
@@ -305,6 +307,10 @@ static void portWrite(struct Arduboy* a, uint16_t port, uint8_t v) {
 		catchUpSound(a);
 	}
 	a->s.data[port] = v;
+	if (a->fxImage.fitted && (port == PORTD || port == DDRD)) {
+		// Its select is pulled up while the pin isn't an output
+		w25qSelect(&a->s.fx, &a->fxImage, &a->s.fxChanged, a->s.data[DDRD] & ~a->s.data[PORTD] & 2, a->s.cpu.cycles, ARDUBOY_CLOCK);
+	}
 	if (speaker) {
 		pinsNow(a, a->s.cpu.cycles);
 	} else if (port == PORTD && was & ~v & (a->s.kit ? 0x40 : 0x80)) {
@@ -378,7 +384,7 @@ static uint8_t ioRead(struct Arduboy* a, uint16_t at) {
 			a->s.spiFlagRead = false;
 			schedule(a);
 		}
-		return d[SPDR];
+		return now >= a->s.spiDone ? d[SPDR] = a->s.spiIn : d[SPDR];
 	case PLLCSR:
 		return (uint8_t) (d[PLLCSR] | (d[PLLCSR] >> 1 & 1));  // locked as soon as it's on
 	case ADCSRA:
@@ -405,7 +411,7 @@ static void ioWrite(struct Arduboy* a, uint16_t at, uint8_t v) {
 	case PINB: case PINC: case PIND: case PINE: case PINF:
 		portWrite(a, at + 2, d[at + 2] ^ v);  // a one written to PIN turns the port's bit over
 		return;
-	case PORTC: case DDRC: case PORTD: case PORTF: case DDRF:
+	case PORTC: case DDRC: case PORTD: case DDRD: case PORTF: case DDRF:
 		portWrite(a, at, v);
 		return;
 	case TIFR0: catchUp(a, ARDUBOY_T0); t[ARDUBOY_T0].flags &= (uint8_t) ~v; break;
@@ -555,9 +561,11 @@ static void chipReset(struct Arduboy* a, uint8_t cause) {
 		s->timers[i].top = i == ARDUBOY_T4 ? 0xFF : s->timers[i].most;
 	}
 	memset(s->temp, 0, sizeof(s->temp));
+	s->spiIn = 0;
 	s->spiDone = s->rom.done = s->rom.armed = 0;
 	s->adcDone = s->watchdogAt = NEVER;
 	s->spiFlagRead = s->adcFirst = false;
+	w25qSelect(&s->fx, &a->fxImage, &s->fxChanged, false, now, ARDUBOY_CLOCK);
 	s->cpu = (struct Avr) { .cycles = now, .sp = ARDUBOY_DATA - 1 };
 	pinsNow(a, now);
 	schedule(a);
@@ -571,6 +579,20 @@ void arduboyInit(struct Arduboy* a, const uint8_t* flash) {
 	a->s.noise = 0x2545F491;
 	ssdReset(&a->s.display);
 	chipReset(a, 1);
+}
+
+void arduboyFx(struct Arduboy* a, const uint8_t* data, size_t dataSize, const uint8_t* save, size_t saveSize) {
+	w25qFit(&a->fxImage, data, dataSize, save, saveSize);
+}
+
+size_t arduboyStateSize(const struct Arduboy* a) {
+	return a->fxImage.fitted ? sizeof(a->s) : offsetof(struct ArduboyState, fxChanged);
+}
+
+_Static_assert(offsetof(struct ArduboyState, fxChanged) == offsetof(struct ArduboyState, eeprom) + ARDUBOY_EEPROM, "one save");
+
+size_t arduboySaveSize(const struct Arduboy* a) {
+	return ARDUBOY_EEPROM + (a->fxImage.fitted ? sizeof(a->s.fxChanged) : 0);
 }
 
 void arduboyReset(struct Arduboy* a) {
@@ -657,6 +679,7 @@ void arduboyLoaded(struct Arduboy* a) {
 	for (unsigned i = 0; i < 2; i++) {
 		s->pinSince[i] = s->frameStart;
 	}
+	s->fx.address &= W25Q_SIZE - 1;
 	if (!s->noise) {
 		s->noise = 1;
 	}

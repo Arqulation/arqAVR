@@ -7,11 +7,13 @@
 // The Arduboy: an ATmega32U4 at 16 MHz with a 128x64 one-bit display, six buttons and a piezo speaker.
 
 #include "arduboy/ssd1306.h"
+#include "arduboy/w25q.h"
 #include "avr/avr.h"
 #include "avr/eeprom.h"
 #include "avr/timer.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define ARDUBOY_HZ 16000000
@@ -19,6 +21,7 @@
 #define ARDUBOY_HEIGHT 64
 // The display runs on its own and games keep time with the chip's timers, so nothing in the machine
 // says what a frame is: one here is a 60th of a second, to the nearest cycle.
+#define ARDUBOY_CLOCK 16000000
 #define ARDUBOY_FRAME 266667
 #define ARDUBOY_SAMPLES 800
 // Registers and I/O, then 2.5K of RAM
@@ -40,7 +43,6 @@ enum { ARDUBOY_T0, ARDUBOY_T1, ARDUBOY_T3, ARDUBOY_T4, ARDUBOY_TIMERS };
 struct ArduboyState {
 	struct Avr cpu;
 	uint8_t data[ARDUBOY_DATA];
-	uint8_t eeprom[ARDUBOY_EEPROM];
 	struct Ssd1306 display;
 	struct Timer timers[ARDUBOY_TIMERS];
 	uint8_t temp[ARDUBOY_TIMERS];  // the byte that makes a 16-bit register's access whole
@@ -53,12 +55,19 @@ struct ArduboyState {
 	uint8_t pinHigh[2];
 	uint8_t buttons;
 	bool spiFlagRead;
+	uint8_t spiIn;  // the byte coming in: SPDR has the one before until it is whole
 	bool adcFirst;
 	bool kit;  // wired as the development kit (see spiSend)
+	struct W25q fx;
+	// What is saved with the game: the EEPROM and, right after it, what the FX's flash has changed
+	_Alignas(8) uint8_t eeprom[ARDUBOY_EEPROM];
+	// Last, and kept in a state only when the game has the FX's chip (arduboyStateSize)
+	struct W25qChanged fxChanged;
 };
 
 struct Arduboy {
 	const uint8_t* flash;
+	struct W25qImage fxImage;
 	struct ArduboyState s;
 	int16_t sound[ARDUBOY_SAMPLES];
 	uint32_t high[2][ARDUBOY_SAMPLES];  // cycles each speaker pin was high in each sample
@@ -66,6 +75,12 @@ struct Arduboy {
 
 // Puts the game in, its EEPROM erased, and resets.
 void arduboyInit(struct Arduboy* a, const uint8_t* flash);
+// Then fits the FX's flash chip with the game's data and first save (which may be NULL); the bytes stay the
+// caller's, and must stay.
+void arduboyFx(struct Arduboy* a, const uint8_t* data, size_t dataSize, const uint8_t* save, size_t saveSize);
+size_t arduboyStateSize(const struct Arduboy* a);
+// The bytes from eeprom on that are the game's save
+size_t arduboySaveSize(const struct Arduboy* a);
 // The reset button: the EEPROM stays.
 void arduboyReset(struct Arduboy* a);
 // Runs a frame with these buttons down (enum ArduboyButton), leaving its sound in sound.

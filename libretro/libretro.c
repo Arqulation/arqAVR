@@ -289,6 +289,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		uzeboxInit(&uzebox, cart.flash);
 	} else {
 		arduboyInit(&arduboy, cart.flash);
+		arduboyFx(&arduboy, cart.fxData, cart.fxDataSize, cart.fxSave, cart.fxSaveSize);
 	}
 	describeInputs();
 	describeMemory();
@@ -316,7 +317,7 @@ unsigned retro_get_region(void) {
 #define STATE_VERSION 0u        // 0 until the first release: states aren't kept between builds
 
 static void* machineState(size_t* size) {
-	*size = isUzebox() ? sizeof(uzebox.s) : sizeof(arduboy.s);
+	*size = isUzebox() ? sizeof(uzebox.s) : arduboyStateSize(&arduboy);
 	return isUzebox() ? (void*) &uzebox.s : (void*) &arduboy.s;
 }
 
@@ -381,7 +382,7 @@ void* retro_get_memory_data(unsigned id) {
 size_t retro_get_memory_size(unsigned id) {
 	switch (id) {
 	case RETRO_MEMORY_SAVE_RAM:
-		return !loaded ? 0 : isUzebox() ? UZEBOX_EEPROM : ARDUBOY_EEPROM;
+		return !loaded ? 0 : isUzebox() ? UZEBOX_EEPROM : arduboySaveSize(&arduboy);
 	case RETRO_MEMORY_SYSTEM_RAM:
 		return !loaded ? 0 : isUzebox() ? UZEBOX_DATA - UZEBOX_RAM : ARDUBOY_DATA;
 	default:
