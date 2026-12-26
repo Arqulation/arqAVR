@@ -58,8 +58,21 @@ void timerCatchUp(struct Timer* t, uint64_t now, TimerEdge edge, void* user) {
 	uint64_t tick = ticksAt(t, t->at);
 	uint64_t left = ticksAt(t, now) - tick;
 	t->at = now;
+	unsigned wraps = 0;
 	while (left) {
 		uint16_t const count = t->count;
+		if (wraps == 2 && (!edge || t->pin == PIN_OFF)) {
+			// A whole period has gone by with these compares, so every flag it sets is set, and each further
+			// one changes nothing but a pin that toggles. (A clock output wraps as often as every tick.)
+			uint64_t const period = t->top + 1u, periods = left / period;
+			if (t->pin == PIN_TOGGLE && t->compare[0] <= t->top) {
+				t->level ^= periods & 1;
+			}
+			tick += periods * period;
+			left -= periods * period;
+			wraps++;
+			continue;
+		}
 		// How far to the next value where something happens
 		unsigned reach;
 		if (t->down) {
@@ -98,6 +111,7 @@ void timerCatchUp(struct Timer* t, uint64_t now, TimerEdge edge, void* user) {
 				continue;
 			}
 			t->count = 0;
+			wraps++;
 			if (end && t->topIsCapture) {
 				t->flags |= TIMER_CAPTURE;
 			}
