@@ -10,6 +10,7 @@
 #include "avr/avr.h"
 #include "avr/eeprom.h"
 #include "avr/timer.h"
+#include "uzebox/spiram.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -52,7 +53,9 @@ struct UzeboxState {
 	uint16_t pads[2];    // what each pad has yet to send
 	uint16_t buttons[2];
 	bool spiFlagRead;
+	uint8_t spiIn;       // the byte coming in: SPDR has the one before until it is whole
 	bool broad;          // in the vertical sync's broad pulses
+	struct SpiRam ram;
 };
 
 struct Uzebox {

@@ -179,7 +179,7 @@ static void watchdogRestart(struct Uzebox* u) {
 	u->s.watchdogAt = v & 0x48 ? u->s.cpu.cycles + ((uint64_t) CLOCK * 2048 / 128000 << (scale > 9 ? 9 : scale)) : NEVER;
 }
 
-static void spiSend(struct Uzebox* u) {
+static void spiSend(struct Uzebox* u, uint8_t v) {
 	uint8_t* const d = u->s.data;
 	uint64_t const now = u->s.cpu.cycles;
 	if (!(d[SPCR] & 0x40)) {
@@ -189,6 +189,7 @@ static void spiSend(struct Uzebox* u) {
 		d[SPSR] |= 0x40;  // a write while one is being sent is lost
 		return;
 	}
+	d[SPDR] = u->s.spiIn;
 	if (u->s.spiFlagRead) {
 		d[SPSR] &= 0x3F;
 	}
@@ -196,7 +197,7 @@ static void spiSend(struct Uzebox* u) {
 	d[SPSR] |= 0x80;  // seen once the byte has gone
 	unsigned const divider = (4u << 2 * (d[SPCR] & 3) >> ((d[SPCR] & 3) == 3)) >> (d[SPSR] & 1);
 	u->s.spiDone = now + 1 + 8 * divider;
-	d[SPDR] = 0xFF;  // no card and no RAM yet
+	u->s.spiIn = u->s.ram.selected ? spiRamByte(&u->s.ram, v) : 0xFF;  // no card yet
 }
 
 static void adcControl(struct Uzebox* u, uint8_t v) {
@@ -239,7 +240,13 @@ static void portWrite(struct Uzebox* u, uint16_t at, uint8_t v) {
 	uint8_t* const d = u->s.data;
 	switch (at) {
 	case PORTA:
-		portA(u, v);
+	case DDRA:
+		if (at == PORTA) {
+			portA(u, v);
+		} else {
+			d[at] = v;
+		}
+		spiRamSelect(&u->s.ram, d[DDRA] & ~d[PORTA] & 0x10);
 		break;
 	case PORTB: case DDRB: {
 		bool const was = d[PORTB] & d[DDRB] & 1;
@@ -293,7 +300,7 @@ static uint8_t ioRead(struct Uzebox* u, uint16_t at) {
 			u->s.spiFlagRead = false;
 			schedule(u);
 		}
-		return d[SPDR];
+		return now >= u->s.spiDone ? d[SPDR] = u->s.spiIn : d[SPDR];
 	case ADCSRA: return (uint8_t) (d[ADCSRA] | (u->s.adcDone != NEVER ? 0x40 : 0));
 	case UCSR0A: case UCSR1A: return d[at] | 0x20;  // always ready to send
 	default:
@@ -365,7 +372,7 @@ static void ioWrite(struct Uzebox* u, uint16_t at, uint8_t v) {
 		timerCompare(&t[UZEBOX_T2], at - OCR2A, v);
 		break;
 	case SPSR: d[at] = (uint8_t) ((d[at] & 0xFE) | (v & 1)); break;
-	case SPDR: spiSend(u); break;
+	case SPDR: spiSend(u, v); break;
 	case MCUSR: d[at] &= v; break;
 	case WDTCSR:
 		// Changing WDE and the time needs WDCE set just before, which nothing here asks for
@@ -441,6 +448,8 @@ static void chipReset(struct Uzebox* u, uint8_t cause) {
 	s->temp = 0;
 	s->rom = (struct Eeprom) { 0, 0 };
 	s->spiDone = 0;
+	s->spiIn = 0;
+	spiRamSelect(&s->ram, false);
 	s->adcDone = s->watchdogAt = NEVER;
 	s->spiFlagRead = false;
 	s->cpu = (struct Avr) { .cycles = now, .sp = UZEBOX_DATA - 1 };
@@ -453,6 +462,7 @@ void uzeboxInit(struct Uzebox* u, const uint8_t* flash) {
 	u->flash = flash;
 	memset(u->s.eeprom, 0xFF, sizeof(u->s.eeprom));
 	u->s.noise = 0x2545F491;
+	spiRamReset(&u->s.ram);
 	u->s.sampleEnd = UZEBOX_LINE;
 	chipReset(u, 1);
 }

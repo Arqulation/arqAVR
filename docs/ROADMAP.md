@@ -17,6 +17,7 @@ result, flag and cycle count (avrtest), and binutils in every opcode (tests/deco
   driven high, as the FX's bootloader leaves it: one game never makes the pin an output itself.
 - **Uzebox:** the 43 games of the RetroAchievements set ran 500 frames each, and all draw their picture.
   Three say they miss the SD card or a file on it.
+  The added SPI RAM (23LC1024) works, checked by a program of our own (tests/avr/spiram.c).
 - Pictures and sound are the same on x86-64 and 64-bit ARM where both were run, and save states replay
   exactly in both RetroAchievements sets.
 
@@ -24,7 +25,7 @@ Left in milestone 1: the sound listened to, and the timers tested by programs of
 display's scan rate, then the blending option for games that flicker to make greys; the display's
 scrolling commands, the RGB LED, and the half-clock bit of timer 4.
 
-Left in milestone 2: the SD card and SPI RAM; the sound listened to; the resistors' colours; seven games
+Left in milestone 2: the SD card; the sound listened to; the resistors' colours; seven games
 whose frame isn't 262 lines of 1820 cycles, and what the core tells the frontend of their rate; the
 picture's edges.
 
