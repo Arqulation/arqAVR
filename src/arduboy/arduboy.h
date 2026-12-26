@@ -8,6 +8,7 @@
 
 #include "arduboy/ssd1306.h"
 #include "avr/avr.h"
+#include "avr/eeprom.h"
 #include "avr/timer.h"
 
 #include <stdbool.h>
@@ -43,8 +44,9 @@ struct ArduboyState {
 	struct Ssd1306 display;
 	struct Timer timers[ARDUBOY_TIMERS];
 	uint8_t temp[ARDUBOY_TIMERS];  // the byte that makes a 16-bit register's access whole
+	struct Eeprom rom;
 	uint64_t frameStart;
-	uint64_t spiDone, eepromDone, eepromArmed, adcDone, watchdogAt;  // cycles; UINT64_MAX for none
+	uint64_t spiDone, adcDone, watchdogAt;  // cycles; UINT64_MAX for none
 	uint64_t pinSince[2];  // the speaker's pins: high or low since when
 	uint32_t noise;        // the ADC's lowest bits
 	int32_t soundLevel;    // what the speaker's DC is held at

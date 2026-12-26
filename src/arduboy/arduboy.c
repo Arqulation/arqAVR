@@ -117,9 +117,9 @@ static void schedule(struct Arduboy* a) {
 		}
 	}
 	if (d[EECR] & 8) {
-		LINE(s->eepromDone <= now, VECTOR_EEPROM);
-		if (s->eepromDone > now) {
-			SOON(s->eepromDone);
+		LINE(s->rom.done <= now, VECTOR_EEPROM);
+		if (s->rom.done > now) {
+			SOON(s->rom.done);
 		}
 	}
 	SOON(s->adcDone);
@@ -166,38 +166,19 @@ static void taken(struct Arduboy* a, unsigned vector) {
 
 // ---- Timers' registers
 
-static const uint16_t prescale[8] = { 0, 1, 8, 64, 256, 1024, 0, 0 };
-
-static void timerZeroMode(struct Arduboy* a) {
-	struct Timer* const t = &a->s.timers[ARDUBOY_T0];
-	uint8_t const ra = a->s.data[TCCR0A], rb = a->s.data[TCCR0B];
-	unsigned const mode = (ra & 3) | (rb >> 1 & 4);
-	t->slope = mode == 1 || mode == 5 ? TIMER_PHASE : mode == 3 || mode == 7 ? TIMER_FAST : TIMER_WRAP;
-	t->topIsA = mode == 2 || mode == 5 || mode == 7;
-	t->top = 0xFF;
-	t->numerator = 1;
-	t->divider = prescale[rb & 7];
-	timerModeSet(t);
+static void wordWrite(struct Arduboy* a, unsigned timer, unsigned reg, uint8_t v) {
+	uint8_t* const r = a->s.data + (timer == ARDUBOY_T1 ? TCCR1A : TCCR3A);
+	if (reg < 2) {
+		r[reg] = v;
+		timerWordMode(&a->s.timers[timer], r[0], r[1]);
+	} else if (reg >= 4) {
+		timerWordWrite(&a->s.timers[timer], &a->s.temp[timer], reg, v);
+	}
 }
 
-static void timerWordMode(struct Arduboy* a, unsigned timer, uint16_t base) {
-	struct Timer* const t = &a->s.timers[timer];
-	uint8_t const ra = a->s.data[base], rb = a->s.data[base + 1];
-	unsigned const mode = (ra & 3) | (rb >> 1 & 12);
-	static const uint8_t slopes[16] = { TIMER_WRAP, TIMER_PHASE, TIMER_PHASE, TIMER_PHASE, TIMER_WRAP, TIMER_FAST, TIMER_FAST, TIMER_FAST,
-		TIMER_PHASE_FREQUENCY, TIMER_PHASE_FREQUENCY, TIMER_PHASE, TIMER_PHASE, TIMER_WRAP, TIMER_WRAP, TIMER_FAST, TIMER_FAST };
-	// 0 for ICR, 1 for OCRA
-	static const uint16_t tops[16] = { 0xFFFF, 0xFF, 0x1FF, 0x3FF, 1, 0xFF, 0x1FF, 0x3FF, 0, 1, 0, 1, 0, 0xFFFF, 0, 1 };
-	t->slope = slopes[mode];
-	t->topIsA = tops[mode] == 1;
-	t->topIsCapture = tops[mode] == 0;
-	t->top = tops[mode] ? tops[mode] : t->capture;
-	t->numerator = 1;
-	t->divider = prescale[rb & 7];
-	unsigned const com = ra >> 6;
-	// In PWM, toggling is only for the modes whose top is OCRA
-	t->pin = (uint8_t) (com == 1 && t->slope != TIMER_WRAP && !t->topIsA ? PIN_OFF : com);
-	timerModeSet(t);
+static uint8_t wordRead(struct Arduboy* a, unsigned timer, unsigned reg) {
+	return reg < 4 ? a->s.data[(timer == ARDUBOY_T1 ? TCCR1A : TCCR3A) + reg] :
+		timerWordRead(&a->s.timers[timer], &a->s.temp[timer], reg);
 }
 
 static void timerFourMode(struct Arduboy* a) {
@@ -215,49 +196,6 @@ static void timerFourMode(struct Arduboy* a) {
 	// In PWM, 1 is 2 with the inverted output on the other pin as well
 	t->pin = (uint8_t) (pwm && com == 1 ? PIN_CLEAR : com);
 	timerModeSet(t);
-}
-
-static void timerWordWrite(struct Arduboy* a, unsigned timer, unsigned reg, uint8_t v) {
-	struct Timer* const t = &a->s.timers[timer];
-	uint16_t const base = timer == ARDUBOY_T1 ? TCCR1A : TCCR3A;
-	if (reg < 2) {
-		a->s.data[base + reg] = v;
-		timerWordMode(a, timer, base);
-	} else if (reg >= 4) {
-		if (reg & 1) {
-			a->s.temp[timer] = v;
-			return;
-		}
-		uint16_t const word = (uint16_t) (a->s.temp[timer] << 8 | v);
-		if (reg == 4) {
-			timerCount(t, word);
-		} else if (reg == 6) {
-			t->capture = word;
-			if (t->topIsCapture) {
-				t->top = word;
-			}
-		} else {
-			timerCompare(t, (reg - 8) / 2, word);
-		}
-	}
-}
-
-static uint8_t timerWordRead(struct Arduboy* a, unsigned timer, unsigned reg) {
-	const struct Timer* const t = &a->s.timers[timer];
-	if (reg < 4) {
-		return a->s.data[(timer == ARDUBOY_T1 ? TCCR1A : TCCR3A) + reg];
-	}
-	if (reg >= 8) {
-		// The compare registers are read as they are, without the temporary byte
-		uint16_t const word = t->buffer[(reg - 8) / 2];
-		return (uint8_t) (reg & 1 ? word >> 8 : word);
-	}
-	if (reg & 1) {
-		return a->s.temp[timer];
-	}
-	uint16_t const word = reg == 4 ? t->count : t->capture;
-	a->s.temp[timer] = (uint8_t) (word >> 8);
-	return (uint8_t) word;
 }
 
 // Timer 4's flags and enables are in other places than the rest's
@@ -346,28 +284,6 @@ static void portWrite(struct Arduboy* a, uint16_t port, uint8_t v) {
 	}
 }
 
-static void eepromControl(struct Arduboy* a, uint8_t v) {
-	uint8_t* const d = a->s.data;
-	uint64_t const now = a->s.cpu.cycles;
-	uint16_t const at = (uint16_t) (d[EEARL] | d[EEARH] << 8) & (ARDUBOY_EEPROM - 1);
-	bool const busy = now < a->s.eepromDone;
-	d[EECR] = busy ? (uint8_t) ((d[EECR] & 0x30) | (v & 8)) : v & 0x38;
-	if (v & 2 && !busy && now < a->s.eepromArmed) {
-		// Erased and written, only erased, or only written (which can but clear bits)
-		unsigned const mode = v >> 4 & 3;
-		a->s.eeprom[at] = mode == 1 ? 0xFF : mode == 2 ? a->s.eeprom[at] & d[EEDR] : d[EEDR];
-		a->s.eepromDone = now + (mode ? 28800 : 54400);  // 1.8 and 3.4 ms
-		a->s.eepromArmed = 0;
-		a->s.cpu.cycles += 2;
-	} else if (v & 4) {
-		a->s.eepromArmed = now + 5;
-	}
-	if (v & 1 && !busy) {
-		d[EEDR] = a->s.eeprom[at];
-		a->s.cpu.cycles += 4;
-	}
-}
-
 static void adcControl(struct Arduboy* a, uint8_t v) {
 	uint8_t* const d = a->s.data;
 	bool const running = a->s.adcDone != NEVER;
@@ -421,7 +337,7 @@ static uint8_t ioRead(struct Arduboy* a, uint16_t at) {
 		d[TC4H] = (uint8_t) (a->s.timers[ARDUBOY_T4].count >> 8);
 		return (uint8_t) a->s.timers[ARDUBOY_T4].count;
 	case EECR:
-		return (uint8_t) (d[EECR] | (now < a->s.eepromDone ? 2 : 0) | (now < a->s.eepromArmed ? 4 : 0));
+		return eepromStatus(&a->s.rom, d[EECR], now);
 	case SPSR:
 		if (now < a->s.spiDone) {
 			return d[SPSR] & 0x7F;
@@ -444,11 +360,11 @@ static uint8_t ioRead(struct Arduboy* a, uint16_t at) {
 	default:
 		if (at >= TCCR1A && at < TCCR1A + 14) {
 			catchUp(a, ARDUBOY_T1);
-			return timerWordRead(a, ARDUBOY_T1, at - TCCR1A);
+			return wordRead(a, ARDUBOY_T1, at - TCCR1A);
 		}
 		if (at >= TCCR3A && at < TCCR3A + 14) {
 			catchUp(a, ARDUBOY_T3);
-			return timerWordRead(a, ARDUBOY_T3, at - TCCR3A);
+			return wordRead(a, ARDUBOY_T3, at - TCCR3A);
 		}
 		return d[at];
 	}
@@ -475,7 +391,7 @@ static void ioWrite(struct Arduboy* a, uint16_t at, uint8_t v) {
 	case PCIFR: case EIFR:
 		d[at] &= (uint8_t) ~v;
 		break;
-	case EECR: eepromControl(a, v); break;
+	case EECR: a->s.cpu.cycles += eepromControl(&a->s.rom, a->s.eeprom, ARDUBOY_EEPROM, d + EECR, v, a->s.cpu.cycles, ARDUBOY_HZ); break;
 	case GTCCR:
 		if (v & 1) {
 			for (unsigned i = ARDUBOY_T0; i <= ARDUBOY_T3; i++) {
@@ -488,7 +404,7 @@ static void ioWrite(struct Arduboy* a, uint16_t at, uint8_t v) {
 	case TCCR0A: case TCCR0B:
 		catchUp(a, ARDUBOY_T0);
 		d[at] = v;
-		timerZeroMode(a);
+		timerByteMode(&t[ARDUBOY_T0], d[TCCR0A], d[TCCR0B], timerPrescale);
 		break;
 	case TCNT0: catchUp(a, ARDUBOY_T0); timerCount(&t[ARDUBOY_T0], v); break;
 	case OCR0A: case OCR0B:
@@ -544,12 +460,12 @@ static void ioWrite(struct Arduboy* a, uint16_t at, uint8_t v) {
 	default:
 		if (at >= TCCR1A && at < TCCR1A + 14) {
 			catchUp(a, ARDUBOY_T1);
-			timerWordWrite(a, ARDUBOY_T1, at - TCCR1A, v);
+			wordWrite(a, ARDUBOY_T1, at - TCCR1A, v);
 			break;
 		}
 		if (at >= TCCR3A && at < TCCR3A + 14) {
 			catchUpSound(a);
-			timerWordWrite(a, ARDUBOY_T3, at - TCCR3A, v);
+			wordWrite(a, ARDUBOY_T3, at - TCCR3A, v);
 			pinsNow(a, a->s.cpu.cycles);
 			break;
 		}
@@ -611,7 +527,7 @@ static void chipReset(struct Arduboy* a, uint8_t cause) {
 		s->timers[i].top = i == ARDUBOY_T4 ? 0xFF : s->timers[i].most;
 	}
 	memset(s->temp, 0, sizeof(s->temp));
-	s->spiDone = s->eepromDone = s->eepromArmed = 0;
+	s->spiDone = s->rom.done = s->rom.armed = 0;
 	s->adcDone = s->watchdogAt = NEVER;
 	s->spiFlagRead = s->adcFirst = false;
 	s->cpu = (struct Avr) { .cycles = now, .sp = ARDUBOY_DATA - 1 };

@@ -194,3 +194,65 @@ void timerModeSet(struct Timer* t) {
 		t->top = t->compare[0];
 	}
 }
+
+const uint16_t timerPrescale[8] = { 0, 1, 8, 64, 256, 1024, 0, 0 };
+
+void timerByteMode(struct Timer* t, uint8_t ra, uint8_t rb, const uint16_t prescale[8]) {
+	unsigned const mode = (ra & 3) | (rb >> 1 & 4);
+	t->slope = mode == 1 || mode == 5 ? TIMER_PHASE : mode == 3 || mode == 7 ? TIMER_FAST : TIMER_WRAP;
+	t->topIsA = mode == 2 || mode == 5 || mode == 7;
+	t->top = 0xFF;
+	t->numerator = 1;
+	t->divider = prescale[rb & 7];
+	timerModeSet(t);
+}
+
+void timerWordMode(struct Timer* t, uint8_t ra, uint8_t rb) {
+	unsigned const mode = (ra & 3) | (rb >> 1 & 12);
+	static const uint8_t slopes[16] = { TIMER_WRAP, TIMER_PHASE, TIMER_PHASE, TIMER_PHASE, TIMER_WRAP, TIMER_FAST, TIMER_FAST, TIMER_FAST,
+		TIMER_PHASE_FREQUENCY, TIMER_PHASE_FREQUENCY, TIMER_PHASE, TIMER_PHASE, TIMER_WRAP, TIMER_WRAP, TIMER_FAST, TIMER_FAST };
+	// 0 for ICR, 1 for OCRA
+	static const uint16_t tops[16] = { 0xFFFF, 0xFF, 0x1FF, 0x3FF, 1, 0xFF, 0x1FF, 0x3FF, 0, 1, 0, 1, 0, 0xFFFF, 0, 1 };
+	t->slope = slopes[mode];
+	t->topIsA = tops[mode] == 1;
+	t->topIsCapture = tops[mode] == 0;
+	t->top = tops[mode] ? tops[mode] : t->capture;
+	t->numerator = 1;
+	t->divider = timerPrescale[rb & 7];
+	unsigned const com = ra >> 6;
+	// In PWM, toggling is only for the modes whose top is OCRA
+	t->pin = (uint8_t) (com == 1 && t->slope != TIMER_WRAP && !t->topIsA ? PIN_OFF : com);
+	timerModeSet(t);
+}
+
+void timerWordWrite(struct Timer* t, uint8_t* temp, unsigned reg, uint8_t v) {
+	if (reg & 1) {
+		*temp = v;
+		return;
+	}
+	uint16_t const word = (uint16_t) (*temp << 8 | v);
+	if (reg == 4) {
+		timerCount(t, word);
+	} else if (reg == 6) {
+		t->capture = word;
+		if (t->topIsCapture) {
+			t->top = word;
+		}
+	} else {
+		timerCompare(t, (reg - 8) / 2, word);
+	}
+}
+
+uint8_t timerWordRead(const struct Timer* t, uint8_t* temp, unsigned reg) {
+	if (reg >= 8) {
+		// The compare registers are read as they are, without the temporary byte
+		uint16_t const word = t->buffer[(reg - 8) / 2];
+		return (uint8_t) (reg & 1 ? word >> 8 : word);
+	}
+	if (reg & 1) {
+		return *temp;
+	}
+	uint16_t const word = reg == 4 ? t->count : t->capture;
+	*temp = (uint8_t) (word >> 8);
+	return (uint8_t) word;
+}

@@ -52,4 +52,15 @@ void timerCount(struct Timer* t, uint16_t value);
 // After slope, top or how it is found changed
 void timerModeSet(struct Timer* t);
 
+// The usual timers' registers. The clock each of CS2 to CS0 picks: 0 is stopped (or an outside clock).
+extern const uint16_t timerPrescale[8];
+// An 8-bit timer's mode and clock, from its TCCRA and TCCRB
+void timerByteMode(struct Timer* t, uint8_t ra, uint8_t rb, const uint16_t prescale[8]);
+// A 16-bit timer's
+void timerWordMode(struct Timer* t, uint8_t ra, uint8_t rb);
+// A 16-bit timer's TCNT, ICR and OCR bytes, reg counted from TCCRA (4 to 13). temp is the byte that
+// makes an access whole.
+void timerWordWrite(struct Timer* t, uint8_t* temp, unsigned reg, uint8_t v);
+uint8_t timerWordRead(const struct Timer* t, uint8_t* temp, unsigned reg);
+
 #endif

@@ -7,6 +7,10 @@
 // The Uzebox: an ATmega644 at eight times NTSC's colour clock, whose program makes the picture and the
 // sound itself, with two SNES pads.
 
+#include "avr/avr.h"
+#include "avr/eeprom.h"
+#include "avr/timer.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -15,26 +19,51 @@
 #define UZEBOX_LINE 1820
 #define UZEBOX_LINES 262
 #define UZEBOX_FRAME (UZEBOX_LINE * UZEBOX_LINES)
+// The picture: a dot for every 2 cycles
 #define UZEBOX_WIDTH 720
 #define UZEBOX_HEIGHT 224
 #define UZEBOX_SAMPLES (UZEBOX_LINES * 3)
+// A frame ends where the program's vertical sync begins, or here if it doesn't come
+#define UZEBOX_FRAME_MOST (UZEBOX_FRAME + UZEBOX_FRAME / 4)
+#define UZEBOX_SAMPLES_MOST (UZEBOX_SAMPLES + UZEBOX_SAMPLES / 4 + 2)
 // Registers and I/O, then 4K of RAM
 #define UZEBOX_DATA 0x1100
 #define UZEBOX_RAM 0x100
 #define UZEBOX_EEPROM 0x800
 
+enum { UZEBOX_T0, UZEBOX_T1, UZEBOX_T2, UZEBOX_TIMERS };
+
 // All that changes as it runs, saved as it stands
 struct UzeboxState {
-	uint64_t cycles;
+	struct Avr cpu;
 	uint8_t data[UZEBOX_DATA];
 	uint8_t eeprom[UZEBOX_EEPROM];
+	struct Timer timers[UZEBOX_TIMERS];
+	uint8_t temp;
+	struct Eeprom rom;
+	uint64_t frameStart;
+	uint64_t spiDone, adcDone, watchdogAt;
+	uint64_t syncFell, line, vertical;  // the cycles of the sync's last fall, the line's start and the frame's
+	uint64_t shown;      // the picture is drawn up to this cycle
+	uint64_t soundTo;    // and the sound
+	uint64_t sampleEnd;  // in thirds of a cycle
+	uint32_t noise;
+	int32_t soundSum, soundLevel;
+	uint16_t pads[2];    // what each pad has yet to send
+	uint16_t buttons[2];
+	bool spiFlagRead;
+	bool broad;          // in the vertical sync's broad pulses
 };
 
 struct Uzebox {
 	const uint8_t* flash;
 	struct UzeboxState s;
 	uint8_t picture[UZEBOX_HEIGHT][UZEBOX_WIDTH];  // as the port has it: blue 2 bits, green 3, red 3
-	int16_t sound[UZEBOX_SAMPLES];
+	int16_t sound[UZEBOX_SAMPLES_MOST];
+	unsigned samples;  // how many of them this frame made
+	bool frameDone;
+	// Tests: told of each change of the sync pin
+	void (*sync)(struct Uzebox* u, uint64_t cycle, bool high);
 };
 
 // Puts the game in, its EEPROM erased, and resets.
@@ -44,5 +73,7 @@ void uzeboxReset(struct Uzebox* u);
 // Runs a frame with these buttons down on each pad, bit n the nth the pad shifts out (B, Y, Select,
 // Start, up, down, left, right, A, X, L, R).
 void uzeboxRun(struct Uzebox* u, const uint16_t pads[2]);
+// After a state is put back: every field brought into the range the machine can hold
+void uzeboxLoaded(struct Uzebox* u);
 
 #endif

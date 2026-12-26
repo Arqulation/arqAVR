@@ -5,20 +5,26 @@ the Uzebox (ATmega644).
 
 ## Where it stands
 
-Arduboy games run. The CPU matches the instruction set manual in every result, flag and cycle count
-(avrtest), and binutils in every opcode (tests/decode.sh). On 2026-12-26 the 104 games of the
-RetroAchievements set each ran 1200 frames with buttons pressed: 102 draw changing pictures, the pictures
-and sound are the same on x86-64 and 64-bit ARM, and every save state replays exactly. The other two are a
-game for the FX, which waits for its flash chip, and one whose picture was blank when the run ended.
-The Uzebox has no machine around its CPU yet: its picture is black.
+Games of both systems run, as measured on 2026-12-26. The CPU matches the instruction set manual in every
+result, flag and cycle count (avrtest), and binutils in every opcode (tests/decode.sh).
 
-Left in milestone 1:
+- **Arduboy:** the 547 files of the library ran 1000 frames each. About eight that aren't for the FX stay
+  blank or still and are to be looked at, and the FX's wait for its flash chip.
+- **Uzebox:** the 43 games of the RetroAchievements set ran 500 frames each, and all draw their picture.
+  Three say they miss the SD card or a file on it.
+- Pictures and sound are the same on x86-64 and 64-bit ARM where both were run, and save states replay
+  exactly in both RetroAchievements sets.
 
-- the rest of the library (about 440 games) run and looked at;
-- the sound listened to, and its timers tested by programs of our own (gcc-avr);
-- the display's scan rate, then the blending option for games that flicker to make greys;
-- the display's scrolling commands, the RGB LED, and the half-clock bit of timer 4;
-- the watchdog's and USB's finer points, if a game needs them.
+Left in milestone 1: those eight games; the sound listened to, and the timers tested by programs of our
+own (gcc-avr); the display's scan rate, then the blending option for games that flicker to make greys;
+the display's scrolling commands, the RGB LED, and the half-clock bit of timer 4.
+
+Left in milestone 2: the SD card and SPI RAM; the sound listened to; the resistors' colours; seven games
+whose frame isn't 262 lines of 1820 cycles, and what the core tells the frontend of their rate; the
+picture's edges.
+
+Speed is the open question: a Uzebox game runs at 122 to 191 frames a second on the fast cores of the Pi
+5, RP5 and Classic, so an RK3566 may not reach 60 yet.
 
 ## Decisions
 
@@ -37,12 +43,13 @@ Left in milestone 1:
 
 ## Timing questions
 
-- **Calls and returns.** The data sheets of both chips count the cycle of a third return address byte
-  (CALL 5, RET 5, RCALL and ICALL 4, an interrupt 5), which only chips with more than 128K of flash have.
-  The instruction set manual gives 4, 4, 3 for a 16-bit program counter, and the Uzebox's kernel, timed
-  by hand for the real machine, counts a call as 4 and its return as 4. The core follows the manual;
-  AVR_PC_EXTRA has the other. An interrupt's 4 cycles follow from the same reasoning and are to be
-  checked against the Uzebox's sync, whose lines must come to 1820 cycles.
+- **Calls and returns: 4 cycles, settled.** The data sheets of both chips count the cycle of a third
+  return address byte (CALL 5, RET 5, RCALL and ICALL 4, an interrupt 5), which only chips with more than
+  128K of flash have. The instruction set manual gives 4, 4 and 3 for a 16-bit program counter. The
+  Uzebox's games decide it: their code times the sync itself while it draws, and with the manual's
+  figures its pulses are 68 and 136 cycles and its lines 1820, as the kernel says they are on the real
+  machine. With the data sheets' the pulses are 137 and the lines 1826. (uzerun -s; AVR_PC_EXTRA has the
+  other figures.) Jake agreed on 2026-12-26.
 
 ## 1. The AVR core and the Arduboy
 

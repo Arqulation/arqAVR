@@ -145,7 +145,7 @@ static void drawUzebox(void) {
 }
 
 static void playMono(const int16_t* in, size_t count) {
-	int16_t out[2 * (ARDUBOY_SAMPLES > UZEBOX_SAMPLES ? ARDUBOY_SAMPLES : UZEBOX_SAMPLES)];
+	int16_t out[2 * (ARDUBOY_SAMPLES > UZEBOX_SAMPLES_MOST ? ARDUBOY_SAMPLES : UZEBOX_SAMPLES_MOST)];
 	for (size_t i = 0; i < count; i++) {
 		out[2 * i] = out[2 * i + 1] = in[i];
 	}
@@ -164,7 +164,7 @@ void retro_run(void) {
 		}
 		uzeboxRun(&uzebox, pads);
 		drawUzebox();
-		playMono(uzebox.sound, UZEBOX_SAMPLES);
+		playMono(uzebox.sound, uzebox.samples);
 		return;
 	}
 	static const struct { uint8_t button, id; } map[] = {
@@ -359,7 +359,9 @@ bool retro_unserialize(const void* data, size_t size) {
 		return false;
 	}
 	memcpy(state, (const uint8_t*) data + 16, length);
-	if (!isUzebox()) {
+	if (isUzebox()) {
+		uzeboxLoaded(&uzebox);
+	} else {
 		arduboyLoaded(&arduboy);
 	}
 	return true;
