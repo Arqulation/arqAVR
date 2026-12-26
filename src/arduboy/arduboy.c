@@ -9,7 +9,7 @@
 
 // The ATmega32U4's registers, by data address (data sheet, section 31)
 enum {
-	PINB = 0x23, PORTB = 0x25, PINC = 0x26, DDRC = 0x27, PORTC = 0x28, PIND = 0x29, PORTD = 0x2B, PINE = 0x2C, PINF = 0x2F, PORTF = 0x31,
+	PINB = 0x23, PORTB = 0x25, PINC = 0x26, DDRC = 0x27, PORTC = 0x28, PIND = 0x29, PORTD = 0x2B, PINE = 0x2C, PINF = 0x2F, DDRF = 0x30, PORTF = 0x31,
 	TIFR0 = 0x35, TIFR1 = 0x36, TIFR3 = 0x38, TIFR4 = 0x39, PCIFR = 0x3B, EIFR = 0x3C, EIMSK = 0x3D, EECR = 0x3F, EEDR = 0x40, EEARL = 0x41,
 	EEARH = 0x42, GTCCR = 0x43, TCCR0A = 0x44, TCCR0B = 0x45, TCNT0 = 0x46, OCR0A = 0x47, OCR0B = 0x48, PLLCSR = 0x49, SPCR = 0x4C, SPSR = 0x4D,
 	SPDR = 0x4E, PLLFRQ = 0x52, SMCR = 0x53, MCUSR = 0x54, WDTCSR = 0x60, PCICR = 0x68, EICRB = 0x6A, PCMSK0 = 0x6B, TIMSK0 = 0x6E, TIMSK1 = 0x6F,
@@ -60,6 +60,12 @@ static void setPin(struct Arduboy* a, unsigned pin, bool high, uint64_t cycle) {
 // 3's A and timer 4's A inverted, PC7 timer 4's A.
 static void pinsNow(struct Arduboy* a, uint64_t cycle) {
 	const uint8_t* const d = a->s.data;
+	if (a->s.kit) {
+		// One pin, PF5; the other lead is ground
+		setPin(a, 0, d[PORTF] & d[DDRF] & 0x20, cycle);
+		setPin(a, 1, false, cycle);
+		return;
+	}
 	bool const oc3 = d[TCCR3A] >> 6, oc4 = d[TCCR4A] >> 6, both = d[TCCR4A] >> 6 == 1 && d[TCCR4A] & 2;
 	bool const pc6 = oc3 ? a->s.timers[ARDUBOY_T3].level : both ? !a->s.timers[ARDUBOY_T4].level : d[PORTC] >> 6 & 1;
 	bool const pc7 = oc4 ? a->s.timers[ARDUBOY_T4].level : d[PORTC] >> 7;
@@ -239,8 +245,17 @@ static void spiSend(struct Arduboy* a, uint8_t v) {
 	d[SPSR] |= 0x80;  // seen once the byte has gone
 	unsigned const divider = (4u << 2 * (d[SPCR] & 3) >> ((d[SPCR] & 3) == 3)) >> (d[SPSR] & 1);
 	a->s.spiDone = now + 1 + 8 * divider;
-	// The display takes it while its chip select (PD6) is low: PD4 says data from commands
-	if (!(d[PORTD] & 0x40)) {
+	// The display takes it while its chip select is low: PD4 says data from commands. Select is PD6 and
+	// reset PD7, and the other way round on the development kit, whose buttons and speaker are elsewhere
+	// too. A byte sent with one of them low and the other high tells which of the two a game is for: on
+	// the other, its display would be held in reset.
+	unsigned const lines = d[PORTD] & 0xC0;
+	if (lines == 0x40 || lines == 0x80) {
+		if (a->s.kit != (lines == 0x40)) {
+			catchUpSound(a);
+			a->s.kit = lines == 0x40;
+			pinsNow(a, now);
+		}
 		if (d[PORTD] & 0x10) {
 			ssdData(&a->s.display, v);
 		} else {
@@ -254,6 +269,18 @@ static void spiSend(struct Arduboy* a, uint8_t v) {
 static uint8_t inputs(const struct Arduboy* a, uint16_t pin) {
 	// A button pulls its pin low
 	uint8_t const b = a->s.buttons;
+	if (a->s.kit) {
+		switch (pin) {
+		case PINB:
+			return (uint8_t) ~((b & ARDUBOY_UP ? 0x10 : 0) | (b & ARDUBOY_LEFT ? 0x20 : 0) | (b & ARDUBOY_DOWN ? 0x40 : 0));
+		case PINC:
+			return (uint8_t) ~(b & ARDUBOY_RIGHT ? 0x40 : 0);
+		case PINF:
+			return (uint8_t) ~((b & ARDUBOY_A ? 0x80 : 0) | (b & ARDUBOY_B ? 0x40 : 0));
+		default:
+			return 0xFF;
+		}
+	}
 	switch (pin) {
 	case PINB:
 		return (uint8_t) ~(b & ARDUBOY_B ? 0x10 : 0);
@@ -273,13 +300,14 @@ static uint8_t pinRead(const struct Arduboy* a, uint16_t pin) {
 
 static void portWrite(struct Arduboy* a, uint16_t port, uint8_t v) {
 	uint8_t const was = a->s.data[port];
-	if (port == PORTC || port == DDRC) {
+	bool const speaker = port == PORTC || port == DDRC || port == PORTF || port == DDRF;
+	if (speaker) {
 		catchUpSound(a);
 	}
 	a->s.data[port] = v;
-	if (port == PORTC || port == DDRC) {
+	if (speaker) {
 		pinsNow(a, a->s.cpu.cycles);
-	} else if (port == PORTD && was & 0x80 && !(v & 0x80)) {
+	} else if (port == PORTD && was & ~v & (a->s.kit ? 0x40 : 0x80)) {
 		ssdReset(&a->s.display);
 	}
 }
@@ -377,7 +405,7 @@ static void ioWrite(struct Arduboy* a, uint16_t at, uint8_t v) {
 	case PINB: case PINC: case PIND: case PINE: case PINF:
 		portWrite(a, at + 2, d[at + 2] ^ v);  // a one written to PIN turns the port's bit over
 		return;
-	case PORTC: case DDRC: case PORTD:
+	case PORTC: case DDRC: case PORTD: case PORTF: case DDRF:
 		portWrite(a, at, v);
 		return;
 	case TIFR0: catchUp(a, ARDUBOY_T0); t[ARDUBOY_T0].flags &= (uint8_t) ~v; break;

@@ -74,7 +74,7 @@ static unsigned run(unsigned op) {
 	put(0x100, op);
 	b.cpu.pc = 0x100;
 	b.cpu.cycles = 1000;
-	bareStep(&b);
+	bareStep(&b, &(&b)->cpu);
 	return (unsigned) (b.cpu.cycles - 1000);
 }
 

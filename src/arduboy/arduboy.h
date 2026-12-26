@@ -54,6 +54,7 @@ struct ArduboyState {
 	uint8_t buttons;
 	bool spiFlagRead;
 	bool adcFirst;
+	bool kit;  // wired as the development kit (see spiSend)
 };
 
 struct Arduboy {
