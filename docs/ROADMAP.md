@@ -6,7 +6,9 @@ the Uzebox (ATmega644). The name isn't settled: CMakeLists.txt says where it is 
 ## Where it stands
 
 The skeleton builds, for x86-64 and 64-bit ARM, core and app. It reads .hex, .arduboy, .uze, .zip and
-.7z games and takes states, but has no CPU yet: the picture is black.
+.7z games and takes states. The CPU is written and matches the instruction set manual in every result,
+flag and cycle count (avrtest), and binutils in every opcode (tests/decode.sh). The machines around it
+aren't, so the picture is black.
 
 ## Decisions
 
@@ -22,6 +24,15 @@ The skeleton builds, for x86-64 and 64-bit ARM, core and app. It reads .hex, .ar
   start.
 - **An .arduboy package** holds a build for each board. The FX's is taken, then the first Arduboy's,
   then whatever is first.
+
+## Timing questions
+
+- **Calls and returns.** The data sheets of both chips count the cycle of a third return address byte
+  (CALL 5, RET 5, RCALL and ICALL 4, an interrupt 5), which only chips with more than 128K of flash have.
+  The instruction set manual gives 4, 4, 3 for a 16-bit program counter, and the Uzebox's kernel, timed
+  by hand for the real machine, counts a call as 4 and its return as 4. The core follows the manual;
+  AVR_PC_EXTRA has the other. An interrupt's 4 cycles follow from the same reasoning and are to be
+  checked against the Uzebox's sync, whose lines must come to 1820 cycles.
 
 ## 1. The AVR core and the Arduboy
 
