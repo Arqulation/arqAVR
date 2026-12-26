@@ -49,7 +49,7 @@ Speed is the open question: a Uzebox game runs at 122 to 191 frames a second on 
   Uzebox's games decide it: their code times the sync itself while it draws, and with the manual's
   figures its pulses are 68 and 136 cycles and its lines 1820, as the kernel says they are on the real
   machine. With the data sheets' the pulses are 137 and the lines 1826. (uzerun -s; AVR_PC_EXTRA has the
-  other figures.) Jake agreed on 2026-12-26.
+  other figures.).
 
 ## 1. The AVR core and the Arduboy
 
