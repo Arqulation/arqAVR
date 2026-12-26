@@ -8,14 +8,14 @@ the Uzebox (ATmega644).
 Games of both systems run, as measured on 2026-12-26. The CPU matches the instruction set manual in every
 result, flag and cycle count (avrtest), and binutils in every opcode (tests/decode.sh).
 
-- **Arduboy:** the 547 files of the library ran 1000 frames each. About eight that aren't for the FX stay
+- **Arduboy:** the 547 files of the library ran 1000 frames each. Ten that aren't for the FX (six titles) stay
   blank or still and are to be looked at, and the FX's wait for its flash chip.
 - **Uzebox:** the 43 games of the RetroAchievements set ran 500 frames each, and all draw their picture.
   Three say they miss the SD card or a file on it.
 - Pictures and sound are the same on x86-64 and 64-bit ARM where both were run, and save states replay
   exactly in both RetroAchievements sets.
 
-Left in milestone 1: those eight games; the sound listened to, and the timers tested by programs of our
+Left in milestone 1: those ten files; the sound listened to, and the timers tested by programs of our
 own (gcc-avr); the display's scan rate, then the blending option for games that flicker to make greys;
 the display's scrolling commands, the RGB LED, and the half-clock bit of timer 4.
 
