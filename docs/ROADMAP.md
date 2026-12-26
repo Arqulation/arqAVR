@@ -1,14 +1,24 @@
 # Roadmap
 
 An emulator of the small game systems built on Atmel's 8-bit AVR chips: the Arduboy (ATmega32U4) and
-the Uzebox (ATmega644). The name isn't settled: CMakeLists.txt says where it is written.
+the Uzebox (ATmega644).
 
 ## Where it stands
 
-The skeleton builds, for x86-64 and 64-bit ARM, core and app. It reads .hex, .arduboy, .uze, .zip and
-.7z games and takes states. The CPU is written and matches the instruction set manual in every result,
-flag and cycle count (avrtest), and binutils in every opcode (tests/decode.sh). The machines around it
-aren't, so the picture is black.
+Arduboy games run. The CPU matches the instruction set manual in every result, flag and cycle count
+(avrtest), and binutils in every opcode (tests/decode.sh). On 2026-12-26 the 104 games of the
+RetroAchievements set each ran 1200 frames with buttons pressed: 102 draw changing pictures, the pictures
+and sound are the same on x86-64 and 64-bit ARM, and every save state replays exactly. The other two are a
+game for the FX, which waits for its flash chip, and one whose picture was blank when the run ended.
+The Uzebox has no machine around its CPU yet: its picture is black.
+
+Left in milestone 1:
+
+- the rest of the library (about 440 games) run and looked at;
+- the sound listened to, and its timers tested by programs of our own (gcc-avr);
+- the display's scan rate, then the blending option for games that flicker to make greys;
+- the display's scrolling commands, the RGB LED, and the half-clock bit of timer 4;
+- the watchdog's and USB's finer points, if a game needs them.
 
 ## Decisions
 
@@ -74,6 +84,11 @@ The interpreter measured on an RK3566, the Uzebox first: it runs 28.6 million cy
 rarely sleeps. A recompiler only if that isn't enough, laid out as arqGBA's.
 
 ## Sources
+
+Kept outside the repository, in arqAVR-refs: the instruction set manual (DS40002198B), the data sheets
+of the ATmega32U4 (7766J), ATmega644 (2593), SSD1306, W25Q128JV and 23LC1024, the Uzebox's schematics,
+and the Arduboy2 library and Uzebox kernel (GPL-3.0-or-later), which are read and never copied. Missing:
+the AD725's data sheet, whose sites refuse the download.
 
 Each point above from general knowledge is checked against a document before it is relied on. Other
 emulators show where to look and are never copied.

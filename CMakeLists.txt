@@ -1,8 +1,7 @@
 cmake_minimum_required(VERSION 3.13)
 project(arqAVR C)
 
-# The emulator's name, for people and for files. It isn't settled: these two, app.cmake and the .info
-# file's name and text are all that has it.
+# The emulator's name, for people and for files
 set(ARQ_NAME arqAVR)
 set(ARQ_ID arq_avr)
 set(ARQ_VERSION 0.1)
