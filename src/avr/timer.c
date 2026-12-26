@@ -1,0 +1,196 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "avr/timer.h"
+
+static uint64_t ticksAt(const struct Timer* t, uint64_t cycle) {
+	return (cycle - t->origin) * t->numerator / t->divider;
+}
+
+// The first cycle by which that many ticks have come
+static uint64_t cycleOf(const struct Timer* t, uint64_t tick) {
+	return t->origin + (tick * t->divider + t->numerator - 1) / t->numerator;
+}
+
+static void takeBuffers(struct Timer* t) {
+	for (unsigned i = 0; i < 3; i++) {
+		t->compare[i] = t->buffer[i];
+	}
+	if (t->topIsA) {
+		t->top = t->compare[0];
+	}
+}
+
+static void setPin(struct Timer* t, bool level, uint64_t cycle, TimerEdge edge, void* user) {
+	if (t->level != level) {
+		t->level = level;
+		if (edge) {
+			edge(user, cycle, level);
+		}
+	}
+}
+
+// The count leaves value: the matches there. The pin as each slope has it.
+static void matches(struct Timer* t, uint16_t value, uint64_t cycle, TimerEdge edge, void* user) {
+	if (t->blocked) {
+		return;
+	}
+	for (unsigned i = 0; i < 3; i++) {
+		if (t->compare[i] == value) {
+			t->flags |= (uint8_t) (TIMER_A << i);
+		}
+	}
+	if (t->compare[0] == value && t->pin != PIN_OFF) {
+		bool const set = t->pin == PIN_SET;
+		// Counting down, PWM's match does the opposite
+		setPin(t, t->pin == PIN_TOGGLE ? !t->level : t->down ? !set : set, cycle, edge, user);
+	}
+}
+
+void timerCatchUp(struct Timer* t, uint64_t now, TimerEdge edge, void* user) {
+	if (now <= t->at) {
+		return;
+	}
+	if (!t->divider) {
+		t->at = now;
+		return;
+	}
+	uint64_t tick = ticksAt(t, t->at);
+	uint64_t left = ticksAt(t, now) - tick;
+	t->at = now;
+	while (left) {
+		uint16_t const count = t->count;
+		// How far to the next value where something happens
+		unsigned reach;
+		if (t->down) {
+			reach = count;
+			for (unsigned i = 0; i < 3; i++) {
+				if (t->compare[i] <= count && (unsigned) (count - t->compare[i]) < reach) {
+					reach = count - t->compare[i];
+				}
+			}
+		} else {
+			reach = (count <= t->top ? t->top : t->most) - count;
+			for (unsigned i = 0; i < 3; i++) {
+				if (t->compare[i] >= count && (unsigned) (t->compare[i] - count) < reach) {
+					reach = t->compare[i] - count;
+				}
+			}
+		}
+		if (left <= reach) {
+			t->count = (uint16_t) (t->down ? count - left : count + left);
+			t->blocked = false;
+			return;
+		}
+		if (reach) {
+			t->blocked = false;
+		}
+		tick += reach + 1;
+		left -= reach + 1;
+		uint16_t const value = (uint16_t) (t->down ? count - reach : count + reach);
+		uint64_t const cycle = cycleOf(t, tick);
+		matches(t, value, cycle, edge, user);
+		t->blocked = false;
+		if (t->slope <= TIMER_FAST) {
+			bool const end = value == t->top;
+			if (!end && value != t->most) {
+				t->count = (uint16_t) (value + 1);
+				continue;
+			}
+			t->count = 0;
+			if (end && t->topIsCapture) {
+				t->flags |= TIMER_CAPTURE;
+			}
+			if (t->slope == TIMER_FAST) {
+				t->flags |= TIMER_OVERFLOW;
+				takeBuffers(t);
+				if (t->pin >= PIN_CLEAR) {
+					setPin(t, t->pin == PIN_CLEAR, cycle, edge, user);
+				}
+			} else if (value == t->most) {
+				t->flags |= TIMER_OVERFLOW;
+			}
+		} else if (t->down) {
+			if (value) {
+				t->count = (uint16_t) (value - 1);
+				continue;
+			}
+			t->flags |= TIMER_OVERFLOW;
+			t->down = false;
+			if (t->slope == TIMER_PHASE_FREQUENCY) {
+				takeBuffers(t);
+			}
+			t->count = t->top ? 1 : 0;
+		} else if (value >= t->top) {
+			if (t->topIsCapture) {
+				t->flags |= TIMER_CAPTURE;
+			}
+			t->down = true;
+			if (t->slope == TIMER_PHASE) {
+				takeBuffers(t);
+			}
+			t->count = (uint16_t) (value ? value - 1 : 0);
+		} else {
+			t->count = (uint16_t) (value + 1);
+		}
+	}
+}
+
+// Ticks until the count leaves value
+static uint64_t ticksTo(const struct Timer* t, uint16_t value) {
+	uint32_t const count = t->count, top = t->top;
+	if (t->slope <= TIMER_FAST) {
+		uint32_t const end = count <= top ? top : t->most;
+		return value >= count && value <= end ? value - count + 1u : end - count + 1u;  // else after it wraps
+	}
+	if (t->down) {
+		return value <= count ? count - value + 1u : count + 1u;
+	}
+	return value >= count && value <= top ? value - count + 1u : count < top ? top - count + 1u : 1u;
+}
+
+uint64_t timerNext(const struct Timer* t) {
+	uint8_t const wanted = t->mask & (uint8_t) ~t->flags;
+	if (!t->divider || !wanted) {
+		return UINT64_MAX;
+	}
+	uint64_t least = UINT64_MAX;
+	for (unsigned i = 0; i < 3; i++) {
+		if (wanted & TIMER_A << i) {
+			uint64_t const n = ticksTo(t, t->compare[i]);
+			least = n < least ? n : least;
+		}
+	}
+	if (wanted & (TIMER_OVERFLOW | TIMER_CAPTURE)) {
+		uint64_t const n = ticksTo(t, t->slope <= TIMER_FAST ? (t->count <= t->top ? t->top : t->most) : t->down ? 0 : t->top);
+		least = n < least ? n : least;
+	}
+	return least == UINT64_MAX ? least : cycleOf(t, ticksAt(t, t->at) + least);
+}
+
+void timerCompare(struct Timer* t, unsigned channel, uint16_t value) {
+	t->buffer[channel] = value;
+	if (t->slope == TIMER_WRAP) {
+		t->compare[channel] = value;
+		if (!channel && t->topIsA) {
+			t->top = value;
+		}
+	}
+}
+
+void timerCount(struct Timer* t, uint16_t value) {
+	t->count = value & t->most;
+	t->blocked = true;
+}
+
+void timerModeSet(struct Timer* t) {
+	if (t->slope == TIMER_WRAP) {
+		takeBuffers(t);
+	}
+	if (t->slope <= TIMER_FAST) {
+		t->down = false;
+	}
+	if (t->topIsA) {
+		t->top = t->compare[0];
+	}
+}

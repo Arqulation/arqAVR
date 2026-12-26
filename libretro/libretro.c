@@ -127,11 +127,11 @@ static bool down(unsigned port, unsigned id) {
 }
 
 static void drawArduboy(void) {
-	for (unsigned y = 0; y < ARDUBOY_HEIGHT; y++) {
-		const uint8_t* const row = &arduboy.s.screen[(y >> 3) * ARDUBOY_WIDTH];
-		for (unsigned x = 0; x < ARDUBOY_WIDTH; x++) {
-			video[y * ARDUBOY_WIDTH + x] = row[x] >> (y & 7) & 1 ? 0xFFFFFF : 0;
-		}
+	static uint8_t picture[ARDUBOY_HEIGHT][ARDUBOY_WIDTH];
+	ssdPicture(&arduboy.s.display, picture);
+	const uint8_t* const in = &picture[0][0];
+	for (unsigned i = 0; i < ARDUBOY_WIDTH * ARDUBOY_HEIGHT; i++) {
+		video[i] = in[i] * 0x010101u;
 	}
 	video_cb(video, ARDUBOY_WIDTH, ARDUBOY_HEIGHT, ARDUBOY_WIDTH * sizeof(*video));
 }
@@ -359,6 +359,9 @@ bool retro_unserialize(const void* data, size_t size) {
 		return false;
 	}
 	memcpy(state, (const uint8_t*) data + 16, length);
+	if (!isUzebox()) {
+		arduboyLoaded(&arduboy);
+	}
 	return true;
 }
 

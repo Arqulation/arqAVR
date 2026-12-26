@@ -1,0 +1,55 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef AVR_TIMER_H
+#define AVR_TIMER_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+// A megaAVR's timer/counter, 8 or 16 bits or the ATmega32U4's fast timer 4: counted up to a cycle when
+// someone looks, not each cycle. What is counted against (TOP, the compare values) sets the events
+// between, which are taken in order. As the data sheets have it, a flag rises on the timer's clock
+// after the match.
+
+enum { TIMER_OVERFLOW = 1, TIMER_A = 2, TIMER_B = 4, TIMER_C = 8, TIMER_CAPTURE = 32 };
+
+enum TimerSlope {
+	TIMER_WRAP,    // up to top, then 0 (normal and CTC)
+	TIMER_FAST,    // the same, with PWM's buffers and overflow at top
+	TIMER_PHASE,   // up and down, buffers taken at the top
+	TIMER_PHASE_FREQUENCY,  // up and down, buffers taken at the bottom
+};
+
+// What a pin does at a match and at the end of the slope
+enum TimerPin { PIN_OFF, PIN_TOGGLE, PIN_CLEAR, PIN_SET };
+
+struct Timer {
+	uint64_t at;      // counted up to this cycle
+	uint64_t origin;  // the cycle the prescaler last started from
+	uint32_t numerator, divider;  // ticks are cycles * numerator / divider; divider 0 is stopped
+	uint16_t count, most, top;    // most is the counter's largest
+	uint16_t compare[3], buffer[3], capture;
+	uint8_t slope;
+	uint8_t flags, mask;  // TIMER_OVERFLOW and the rest
+	uint8_t pin;          // channel A's pin (enum TimerPin)
+	bool level;           // and its state
+	bool down;
+	bool blocked;         // the count was just written: no match until it moves
+	bool topIsCapture;
+	bool topIsA;          // top follows compare[0]
+};
+
+// Told when channel A's pin changes, at that cycle
+typedef void (*TimerEdge)(void* user, uint64_t cycle, bool level);
+
+void timerCatchUp(struct Timer* t, uint64_t now, TimerEdge edge, void* user);
+// The first cycle at which an enabled flag may rise, UINT64_MAX for none. Never late.
+uint64_t timerNext(const struct Timer* t);
+// Sets a compare value: at once, or from the slope's next turn when it does PWM.
+void timerCompare(struct Timer* t, unsigned channel, uint16_t value);
+void timerCount(struct Timer* t, uint16_t value);
+// After slope, top or how it is found changed
+void timerModeSet(struct Timer* t);
+
+#endif

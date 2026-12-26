@@ -6,6 +6,10 @@
 
 // The Arduboy: an ATmega32U4 at 16 MHz with a 128x64 one-bit display, six buttons and a piezo speaker.
 
+#include "arduboy/ssd1306.h"
+#include "avr/avr.h"
+#include "avr/timer.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -29,18 +33,32 @@ enum ArduboyButton {
 	ARDUBOY_B = 32,
 };
 
+enum { ARDUBOY_T0, ARDUBOY_T1, ARDUBOY_T3, ARDUBOY_T4, ARDUBOY_TIMERS };
+
 // All that changes as it runs, saved as it stands
 struct ArduboyState {
-	uint64_t cycles;
+	struct Avr cpu;
 	uint8_t data[ARDUBOY_DATA];
 	uint8_t eeprom[ARDUBOY_EEPROM];
-	uint8_t screen[ARDUBOY_WIDTH * ARDUBOY_HEIGHT / 8];  // the display's RAM: a byte is 8 dots down, bit 0 on top
+	struct Ssd1306 display;
+	struct Timer timers[ARDUBOY_TIMERS];
+	uint8_t temp[ARDUBOY_TIMERS];  // the byte that makes a 16-bit register's access whole
+	uint64_t frameStart;
+	uint64_t spiDone, eepromDone, eepromArmed, adcDone, watchdogAt;  // cycles; UINT64_MAX for none
+	uint64_t pinSince[2];  // the speaker's pins: high or low since when
+	uint32_t noise;        // the ADC's lowest bits
+	int32_t soundLevel;    // what the speaker's DC is held at
+	uint8_t pinHigh[2];
+	uint8_t buttons;
+	bool spiFlagRead;
+	bool adcFirst;
 };
 
 struct Arduboy {
 	const uint8_t* flash;
 	struct ArduboyState s;
 	int16_t sound[ARDUBOY_SAMPLES];
+	uint32_t high[2][ARDUBOY_SAMPLES];  // cycles each speaker pin was high in each sample
 };
 
 // Puts the game in, its EEPROM erased, and resets.
@@ -49,5 +67,8 @@ void arduboyInit(struct Arduboy* a, const uint8_t* flash);
 void arduboyReset(struct Arduboy* a);
 // Runs a frame with these buttons down (enum ArduboyButton), leaving its sound in sound.
 void arduboyRun(struct Arduboy* a, uint8_t buttons);
+
+// After a state is put back: every field brought into the range the machine can hold
+void arduboyLoaded(struct Arduboy* a);
 
 #endif
