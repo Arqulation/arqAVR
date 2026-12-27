@@ -40,7 +40,10 @@ with a shorter precharge. Both come to about 570, if the first was at the librar
 It is an RC oscillator, so real ones differ by some percent. One owner's notes have a pause of about 8 rows between
 refreshes; the data sheet doesn't, so it isn't done.
 
-Left in milestone 2: the SD card; the sound listened to; the picture's edges.
+Left in milestone 2: the SD card; the sound listened to.
+
+The Uzebox's window was measured over the 43 games of the RetroAchievements set: 224 lines from line 27, and
+1464 cycles from cycle 289, which holds every game's picture but the last 3 or 4 lines of two that sit lower.
 
 Seven Uzebox games' frames aren't 262 lines of 1820 cycles, but every frame is the same length: five are
 one cycle short and two are 261 lines, 0.4% fast. The core gives the frontend as many sound samples as

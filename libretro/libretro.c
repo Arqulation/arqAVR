@@ -151,7 +151,7 @@ static bool isUzebox(void) {
 void retro_get_system_av_info(struct retro_system_av_info* info) {
 	memset(info, 0, sizeof(*info));
 	if (isUzebox()) {
-		info->geometry = (struct retro_game_geometry) { UZEBOX_WIDTH, UZEBOX_HEIGHT, UZEBOX_WIDTH, UZEBOX_HEIGHT, 4.0f / 3 };
+		info->geometry = (struct retro_game_geometry) { UZEBOX_WIDTH, UZEBOX_HEIGHT, UZEBOX_WIDTH, UZEBOX_HEIGHT, 4.0f / 3 * UZEBOX_WIDTH / 720 };  // 1440 cycles as 4:3
 		info->timing.fps = UZEBOX_HZ / UZEBOX_FRAME;
 		info->timing.sample_rate = info->timing.fps * UZEBOX_SAMPLES;
 	} else {

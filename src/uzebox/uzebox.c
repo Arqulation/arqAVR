@@ -24,13 +24,14 @@ enum {
 	VECTOR_EEPROM = 25,
 };
 
-// ---- The picture. NTSC's visible part begins 9.4 us after the sync's fall and is 52.7 long: 1440 of its
-// 1508 cycles are kept, from the middle.
+// ---- The picture. NTSC's visible part begins 9.4 us after the sync's fall and is 52.7 long, 1508 cycles. Games
+// that fill it draw 1440 of them, but where they start depends on their video mode: 289 to 313 cycles after the
+// sync, measured over 43 games. The window holds them all.
 
-#define VISIBLE_FROM 303
+#define VISIBLE_FROM 289
 // Lines from the start of the vertical sync's broad pulses to the first shown: 3 of those, 3 of
-// equalizing pulses, and 20 that are blank
-#define FIRST_LINE 26
+// equalizing pulses, and 21 that are blank. Full-height games draw 224 lines from there.
+#define FIRST_LINE 27
 
 static void showTo(struct Uzebox* u, uint64_t to) {
 	struct UzeboxState* const s = &u->s;

@@ -21,7 +21,7 @@
 #define UZEBOX_LINES 262
 #define UZEBOX_FRAME (UZEBOX_LINE * UZEBOX_LINES)
 // The picture: a dot for every 2 cycles
-#define UZEBOX_WIDTH 720
+#define UZEBOX_WIDTH 732
 #define UZEBOX_HEIGHT 224
 #define UZEBOX_SAMPLES (UZEBOX_LINES * 3)
 // A frame ends where the program's vertical sync begins, or here if it doesn't come
