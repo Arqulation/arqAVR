@@ -45,6 +45,10 @@ Left in milestone 2: the SD card; the sound listened to.
 The Uzebox's window was measured over the 43 games of the RetroAchievements set: 224 lines from line 27, and
 1464 cycles from cycle 289, which holds every game's picture but the last 3 or 4 lines of two that sit lower.
 
+RetroAchievements: all 147 games of both sets hash to entries of its public list, the two .arduboy packages by the
+.hex and .bin files in them (app/hooks.c, on Arqulators' cheevosHash hook). The Uzebox's RAM starts at the chip's
+100h, as the libretro core before this one gives it. No achievement has been earned in a real session yet.
+
 Seven Uzebox games' frames aren't 262 lines of 1820 cycles, but every frame is the same length: five are
 one cycle short and two are 261 lines, 0.4% fast. The core gives the frontend as many sound samples as
 each frame really made, so their pitch holds and the frontend's rate control takes up the difference.
