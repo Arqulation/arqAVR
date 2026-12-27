@@ -25,15 +25,19 @@ Left in milestone 1: the sound listened to, and the timers tested by programs of
 display's scan rate, then the blending option for games that flicker to make greys; the display's
 scrolling commands, the RGB LED, and the half-clock bit of timer 4.
 
-Left in milestone 2: the SD card; the sound listened to; the resistors' colours; seven games
-whose frame isn't 262 lines of 1820 cycles, and what the core tells the frontend of their rate; the
+Left in milestone 2: the SD card; the sound listened to; the resistors' colours; the
 picture's edges.
+
+Seven Uzebox games' frames aren't 262 lines of 1820 cycles, but every frame is the same length: five are
+one cycle short and two are 261 lines, 0.4% fast. The core gives the frontend as many sound samples as
+each frame really made, so their pitch holds and the frontend's rate control takes up the difference.
+The one cycle isn't explained by a manual yet.
 
 Speed: a Uzebox game runs at about 430 to 610 frames a second on the fast cores of the RP5, Classic and
 Nova, 2.5 times what it did. The Uzebox's colour clock is a timer that wraps every cycle, and stepping
 through that was two thirds of the time. On an RK3566 six Uzebox
-   games ran at 77 to 102 frames a second and four Arduboy games at 149 to 502, so the interpreter
-   reaches full speed there without a recompiler; run-ahead has little room on the Uzebox.
+games ran at 77 to 102 frames a second and four Arduboy games at 149 to 502, so the interpreter
+reaches full speed there without a recompiler; run-ahead has little room on the Uzebox.
 
 ## Decisions
 
