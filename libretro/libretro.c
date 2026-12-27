@@ -14,6 +14,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 #include <zlib.h>
 
@@ -47,11 +48,23 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		{ { "auto", "Auto" }, { "disabled", "Off" }, { "2", "2 Refreshes" }, { "3", "3 Refreshes" }, { "4", "4 Refreshes" },
 			{ "6", "6 Refreshes" }, { "8", "8 Refreshes" }, { NULL, NULL } },
 		"auto" },
+	{ "arq_avr_arduboy_light", "Arduboy RGB Light", NULL,
+		"Some Arduboy games flash the light beside its display. Edge: the picture's edge glows in the light's "
+		"colour while it is on. Corner: a small light in the top right corner. Both cover a few dots of the picture.",
+		NULL, "video",
+		{ { "edge", "Edge" }, { "corner", "Corner" }, { "disabled", "Off" }, { NULL, NULL } },
+		"edge" },
+	{ "arq_avr_uzebox_colors", "Uzebox Colors", NULL,
+		"Console: the levels the Uzebox's own resistors make, where blue is a little weaker and white slightly warm. "
+		"Full Blue: blue as strong as red and green.",
+		NULL, "video",
+		{ { "console", "Console" }, { "full_blue", "Full Blue" }, { NULL, NULL } },
+		"console" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 
 static struct retro_core_option_v2_category categories[] = {
-	{ "video", "Video", "How the Arduboy's display looks to the eye." },
+	{ "video", "Video", "The Arduboy's display and light, and the Uzebox's colours." },
 	{ NULL, NULL, NULL },
 };
 
@@ -93,9 +106,25 @@ void retro_set_input_state(retro_input_state_t cb) {
 void retro_init(void) {
 	struct retro_log_callback log;
 	log_cb = environ_cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log) ? log.log : NULL;
-	// The port's levels spread over 0 to 255; the resistors' own come with milestone 2
+}
+
+// The port's pins through the resistors of the Uzebox's schematic (V5.0) into 75 ohms: 806, 1580 and 3160 for
+// red and green, 806 and 1580 for blue. A low pin pulls down as hard as a high one pulls up, so the levels add.
+static void uzeboxPalette(bool fullBlue) {
+	double const strong = 1 / 806.0, middle = 1 / 1580.0, weak = 1 / 3160.0, load = 1 / 75.0;
+	double const three = strong + middle + weak, two = strong + middle;
+	double const white = three / (three + load), blueWhite = fullBlue ? two / (two + load) : white;
+	unsigned most[8], blue[4];
+	for (unsigned i = 0; i < 8; i++) {
+		double const on = (i & 4 ? strong : 0) + (i & 2 ? middle : 0) + (i & 1 ? weak : 0);
+		most[i] = (unsigned) (on / (three + load) / white * 255 + 0.5);
+	}
+	for (unsigned i = 0; i < 4; i++) {
+		double const on = (i & 2 ? strong : 0) + (i & 1 ? middle : 0);
+		blue[i] = (unsigned) (on / (two + load) / blueWhite * 255 + 0.5);
+	}
 	for (unsigned i = 0; i < 256; i++) {
-		uzeboxColors[i] = (i & 7) * 255 / 7 << 16 | (i >> 3 & 7) * 255 / 7 << 8 | (i >> 6) * 255 / 3;
+		uzeboxColors[i] = most[i & 7] << 16 | most[i >> 3 & 7] << 8 | blue[i >> 6];
 	}
 }
 
@@ -149,6 +178,44 @@ static bool down(unsigned port, unsigned id) {
 	return input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id) != 0;
 }
 
+// The light over the picture: along its edge, fading over two dots, or a disc in its corner
+static void drawLight(void) {
+	enum { LIGHT_OFF, LIGHT_EDGE, LIGHT_CORNER };
+	static const struct OptionChoice places[] = { { "disabled", LIGHT_OFF }, { "edge", LIGHT_EDGE }, { "corner", LIGHT_CORNER } };
+	int const place = optionChoice(environ_cb, "arq_avr_arduboy_light", places, sizeof(places) / sizeof(*places), LIGHT_EDGE);
+	const uint8_t* const on = arduboy.light;
+	unsigned const most = on[0] > on[1] ? (on[0] > on[2] ? on[0] : on[2]) : on[1] > on[2] ? on[1] : on[2];
+	if (place == LIGHT_OFF || !most) {
+		return;
+	}
+	// The time it is on is its light; a screen's levels are that to the power of 1 / 2.2
+	unsigned color[3];
+	for (unsigned i = 0; i < 3; i++) {
+		color[i] = (unsigned) (pow(on[i] / 255.0, 1 / 2.2) * 255 + 0.5);
+	}
+	unsigned const strength = (unsigned) (pow(most / 255.0, 1 / 2.2) * 256);
+	for (unsigned y = 0; y < ARDUBOY_HEIGHT; y++) {
+		for (unsigned x = 0; x < ARDUBOY_WIDTH; x++) {
+			unsigned const right = ARDUBOY_WIDTH - 1 - x, below = ARDUBOY_HEIGHT - 1 - y;
+			unsigned const side = x < right ? x : right, end = y < below ? y : below, in = side < end ? side : end;
+			// Of 256, how much of the dot is the light's
+			unsigned cover = place == LIGHT_EDGE ? (in == 0 ? 208 : in == 1 ? 80 : 0) :
+				right < 4 && y < 4 && !((right == 0 || right == 3) && (y == 0 || y == 3)) ? 256 : 0;
+			if (!cover) {
+				continue;
+			}
+			cover = cover * strength >> 8;
+			uint32_t* const dot = &video[y * ARDUBOY_WIDTH + x];
+			uint32_t out = 0;
+			for (unsigned i = 0; i < 3; i++) {
+				unsigned const was = *dot >> (16 - 8 * i) & 255;
+				out = out << 8 | ((was * (256 - cover) + color[i] * cover) >> 8);
+			}
+			*dot = out;
+		}
+	}
+}
+
 static void drawArduboy(void) {
 	static const struct OptionChoice blends[] = { { "disabled", 0 }, { "2", 2 }, { "3", 3 }, { "4", 4 }, { "6", 6 }, { "8", 8 } };
 	static uint8_t score;
@@ -160,10 +227,18 @@ static void drawArduboy(void) {
 	for (unsigned i = 0; i < ARDUBOY_WIDTH * ARDUBOY_HEIGHT; i++) {
 		video[i] = in[i] * 0x010101u;
 	}
+	drawLight();
 	video_cb(video, ARDUBOY_WIDTH, ARDUBOY_HEIGHT, ARDUBOY_WIDTH * sizeof(*video));
 }
 
 static void drawUzebox(void) {
+	static const struct OptionChoice kinds[] = { { "console", 0 }, { "full_blue", 1 } };
+	static int drawn = -1;
+	int const kind = optionChoice(environ_cb, "arq_avr_uzebox_colors", kinds, sizeof(kinds) / sizeof(*kinds), 0);
+	if (kind != drawn) {
+		drawn = kind;
+		uzeboxPalette(kind);
+	}
 	const uint8_t* const in = &uzebox.picture[0][0];
 	for (unsigned i = 0; i < UZEBOX_WIDTH * UZEBOX_HEIGHT; i++) {
 		video[i] = uzeboxColors[in[i]];

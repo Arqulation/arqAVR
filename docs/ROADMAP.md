@@ -24,15 +24,23 @@ result, flag and cycle count (avrtest), and binutils in every opcode (tests/deco
 - The Arduboy's timers match the data sheet in 31 checks of a program of our own (tests/avr/timers.c), and
   its display's scan, scrolling, contrast and blending in 40 (tests/ssdtest.c).
 
-Left in milestone 1: the sound listened to; the RGB LED; and the half-clock bit of timer 4, which no game of the RetroAchievements set was
-seen to use.
+- The Arduboy's RGB light shows as a glow along the picture's edge, a dot in its corner, or not at all. Its PWM and
+  the program's own switching are averaged over each frame, checked in 9 steps by tests/avr/light.c.
+- The Uzebox's colours are what its official schematic's resistors make (V5.0; another board of 2008 has the same):
+  806, 1580 and 3160 ohms for red and green, 806 and 1580 for blue, into 75. Blue's most is 87% of red's, so white
+  is slightly warm. The one FPGA core looked at gives blue its full strength, which is an option here.
 
-The display's refresh rate is an estimate. Its data sheet gives the oscillator only for setting 8 (370 kHz);
-the Arduboy's library uses 15, for which another's estimate of 540 kHz is taken: 128 refreshes a second. A
-real Arduboy filmed or measured would settle it.
+Left in milestone 1: the sound listened to; and the half-clock bit of timer 4, which no game of the
+RetroAchievements set was seen to use.
 
-Left in milestone 2: the SD card; the sound listened to; the resistors' colours; the
-picture's edges.
+The display's refresh rate is 135 a second at the Arduboy library's settings. Its data sheet gives the oscillator
+only for setting 8 (370 kHz). For 15, which the library uses, 570 kHz is taken from what owners measured and wrote on
+the Arduboy forum: three displays at 134.7, 135.9 and 138.3 refreshes a second, and another owner's at 165 to 170
+with a shorter precharge. Both come to about 570, if the first was at the library's precharge, which isn't said.
+It is an RC oscillator, so real ones differ by some percent. One owner's notes have a pause of about 8 rows between
+refreshes; the data sheet doesn't, so it isn't done.
+
+Left in milestone 2: the SD card; the sound listened to; the picture's edges.
 
 Seven Uzebox games' frames aren't 262 lines of 1820 cycles, but every frame is the same length: five are
 one cycle short and two are 261 lines, 0.4% fast. The core gives the frontend as many sound samples as

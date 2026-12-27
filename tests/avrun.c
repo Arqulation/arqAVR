@@ -68,7 +68,7 @@ int main(int argc, char** argv) {
 		uint64_t flicker = 0, moved[6] = { 0 };
 		bool half = false;
 		uint8_t dimmest = 255, brightest = 0, score = 0;
-		unsigned blending = 0;
+		unsigned blending = 0, shining = 0;
 		struct timespec t0, t1;
 		clock_gettime(CLOCK_MONOTONIC, &t0);
 		for (unsigned n = 0; n < frames; n++) {
@@ -87,6 +87,7 @@ int main(int argc, char** argv) {
 			}
 			heard += high - low > 200;
 			half |= (a.s.data[0xC4] & 0x40) != 0;
+			shining += a.light[0] || a.light[1] || a.light[2];
 			if (flickers) {
 				uint8_t const contrast = a.s.display.contrast;
 				dimmest = n >= 30 && contrast < dimmest ? contrast : dimmest;
@@ -115,7 +116,7 @@ int main(int argc, char** argv) {
 			for (unsigned k = 0; k < 6; k++) {
 				printf(" %5.1f", (double) moved[k] / 255 / frames / (64 * 128) * 1000);
 			}
-			printf(" auto %u contrast %u %u%s\n", blending, dimmest, brightest, half ? " half clocks" : "");
+			printf(" auto %u contrast %u %u light %u%s\n", blending, dimmest, brightest, shining, half ? " half clocks" : "");
 		}
 		if (folder) {
 			char name[4096];

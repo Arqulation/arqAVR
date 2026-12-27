@@ -71,6 +71,11 @@ struct Arduboy {
 	struct ArduboyState s;
 	int16_t sound[ARDUBOY_SAMPLES];
 	uint32_t high[2][ARDUBOY_SAMPLES];  // cycles each speaker pin was high in each sample
+	// The light: how much of the last frame its red, green and blue were on, of 255
+	uint8_t light[3];
+	uint8_t lightNow[3];
+	uint64_t lightSince;
+	uint64_t lightSum[3];  // cycles times lightNow
 };
 
 // Puts the game in, its EEPROM erased, and resets.

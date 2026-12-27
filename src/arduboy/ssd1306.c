@@ -92,9 +92,11 @@ static void scrollStep(struct Ssd1306* d) {
 }
 
 // The oscillator by command D5h. The data sheet has 370 kHz for its reset setting, 8, and only says that
-// more is faster; 540 for 15 is another's estimate, to be measured, and the rest is a line through both.
+// more is faster. For 15, owners' measurements: three Arduboys at 134.7 to 138.3 refreshes a second (569 to
+// 584 kHz, if at the usual precharge), another's at 165 to 170 with a short one (560 to 577). The rest is a
+// line through both.
 static uint32_t oscillator(uint8_t setting) {
-	return (uint32_t) (370000 + (setting - 8) * 170000 / 7);
+	return (uint32_t) (370000 + (setting - 8) * 200000 / 7);
 }
 
 void ssdRun(struct Ssd1306* d, uint64_t now, uint32_t hz) {

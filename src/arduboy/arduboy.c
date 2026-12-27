@@ -10,7 +10,7 @@
 
 // The ATmega32U4's registers, by data address (data sheet, section 31)
 enum {
-	PINB = 0x23, PORTB = 0x25, PINC = 0x26, DDRC = 0x27, PORTC = 0x28, PIND = 0x29, DDRD = 0x2A, PORTD = 0x2B, PINE = 0x2C, PINF = 0x2F, DDRF = 0x30, PORTF = 0x31,
+	PINB = 0x23, DDRB = 0x24, PORTB = 0x25, PINC = 0x26, DDRC = 0x27, PORTC = 0x28, PIND = 0x29, DDRD = 0x2A, PORTD = 0x2B, PINE = 0x2C, PINF = 0x2F, DDRF = 0x30, PORTF = 0x31,
 	TIFR0 = 0x35, TIFR1 = 0x36, TIFR3 = 0x38, TIFR4 = 0x39, PCIFR = 0x3B, EIFR = 0x3C, EIMSK = 0x3D, EECR = 0x3F, EEDR = 0x40, EEARL = 0x41,
 	EEARH = 0x42, GTCCR = 0x43, TCCR0A = 0x44, TCCR0B = 0x45, TCNT0 = 0x46, OCR0A = 0x47, OCR0B = 0x48, PLLCSR = 0x49, SPCR = 0x4C, SPSR = 0x4D,
 	SPDR = 0x4E, PLLFRQ = 0x52, SMCR = 0x53, MCUSR = 0x54, WDTCSR = 0x60, PCICR = 0x68, EICRB = 0x6A, PCMSK0 = 0x6B, TIMSK0 = 0x6E, TIMSK1 = 0x6F,
@@ -303,6 +303,52 @@ static uint8_t pinRead(const struct Arduboy* a, uint16_t pin) {
 	return (uint8_t) ((a->s.data[pin + 2] & out) | (inputs(a, pin) & ~out));
 }
 
+// ---- The light: red on PB6 (OC1B), green on PB7 (OC0A), blue on PB5 (OC1A), each lit while its pin is low
+
+// How much of the time a compare output is high, of 255; -1 when the port has the pin. From the data sheet's
+// tables of COMnx: of a PWM cycle's top + 1 counts, a fast one is high for the compare value and one more.
+static int highOf(const struct Timer* t, unsigned channel, unsigned com) {
+	if (t->slope == TIMER_WRAP) {
+		static const int16_t levels[4] = { -1, 128, 0, 255 };
+		return levels[com];
+	}
+	if (com < 2 || !t->top) {
+		return -1;
+	}
+	uint32_t const value = t->buffer[channel] < t->top ? t->buffer[channel] : t->top;
+	uint32_t const high = t->slope == TIMER_FAST ? (value + 1) * 255 / (t->top + 1u) : value * 255 / t->top;
+	return (int) (com == 2 ? high : 255 - high);
+}
+
+static void lightRun(struct Arduboy* a, uint64_t now) {
+	for (unsigned i = 0; i < 3; i++) {
+		a->lightSum[i] += (now - a->lightSince) * a->lightNow[i];
+	}
+	a->lightSince = now;
+}
+
+static void lightChanged(struct Arduboy* a) {
+	const uint8_t* const d = a->s.data;
+	const struct Timer* const t = a->s.timers;
+	lightRun(a, a->s.cpu.cycles);
+	if (a->s.kit) {
+		// Its only light is the board's own, on PB0
+		a->lightNow[0] = a->lightNow[1] = 0;
+		a->lightNow[2] = d[DDRB] & ~d[PORTB] & 1 ? 255 : 0;
+		return;
+	}
+	int const high[3] = {
+		highOf(&t[ARDUBOY_T1], 1, d[TCCR1A] >> 4 & 3),
+		highOf(&t[ARDUBOY_T0], 0, d[TCCR0A] >> 6),
+		highOf(&t[ARDUBOY_T1], 0, d[TCCR1A] >> 6),
+	};
+	static const uint8_t pins[3] = { 0x40, 0x80, 0x20 };
+	for (unsigned i = 0; i < 3; i++) {
+		int const level = high[i] < 0 ? (d[PORTB] & pins[i] ? 255 : 0) : high[i];
+		a->lightNow[i] = (uint8_t) (d[DDRB] & pins[i] ? 255 - level : 0);
+	}
+}
+
 static void portWrite(struct Arduboy* a, uint16_t port, uint8_t v) {
 	uint8_t const was = a->s.data[port];
 	bool const speaker = port == PORTC || port == DDRC || port == PORTF || port == DDRF;
@@ -310,6 +356,9 @@ static void portWrite(struct Arduboy* a, uint16_t port, uint8_t v) {
 		catchUpSound(a);
 	}
 	a->s.data[port] = v;
+	if (port == PORTB) {
+		lightChanged(a);
+	}
 	if (a->fxImage.fitted && (port == PORTD || port == DDRD)) {
 		// Its select is pulled up while the pin isn't an output
 		w25qSelect(&a->s.fx, &a->fxImage, &a->s.fxChanged, a->s.data[DDRD] & ~a->s.data[PORTD] & 2, a->s.cpu.cycles, ARDUBOY_CLOCK);
@@ -417,6 +466,10 @@ static void ioWrite(struct Arduboy* a, uint16_t at, uint8_t v) {
 	case PORTC: case DDRC: case PORTD: case DDRD: case PORTF: case DDRF:
 		portWrite(a, at, v);
 		return;
+	case PORTB: case DDRB:
+		d[at] = v;
+		lightChanged(a);
+		return;
 	case TIFR0: catchUp(a, ARDUBOY_T0); t[ARDUBOY_T0].flags &= (uint8_t) ~v; break;
 	case TIFR1: catchUp(a, ARDUBOY_T1); t[ARDUBOY_T1].flags &= (uint8_t) ~v; break;
 	case TIFR3: catchUp(a, ARDUBOY_T3); t[ARDUBOY_T3].flags &= (uint8_t) ~v; break;
@@ -442,12 +495,14 @@ static void ioWrite(struct Arduboy* a, uint16_t at, uint8_t v) {
 		catchUp(a, ARDUBOY_T0);
 		d[at] = v;
 		timerByteMode(&t[ARDUBOY_T0], d[TCCR0A], d[TCCR0B], timerPrescale);
+		lightChanged(a);
 		break;
 	case TCNT0: catchUp(a, ARDUBOY_T0); timerCount(&t[ARDUBOY_T0], v); break;
 	case OCR0A: case OCR0B:
 		catchUp(a, ARDUBOY_T0);
 		d[at] = v;
 		timerCompare(&t[ARDUBOY_T0], at - OCR0A, v);
+		lightChanged(a);
 		break;
 	case PLLCSR: case PLLFRQ: case TCCR4A: case TCCR4B: case 0xC2: case TCCR4D: case TCCR4E:
 		catchUpSound(a);
@@ -498,6 +553,7 @@ static void ioWrite(struct Arduboy* a, uint16_t at, uint8_t v) {
 		if (at >= TCCR1A && at < TCCR1A + 14) {
 			catchUp(a, ARDUBOY_T1);
 			wordWrite(a, ARDUBOY_T1, at - TCCR1A, v);
+			lightChanged(a);
 			break;
 		}
 		if (at >= TCCR3A && at < TCCR3A + 14) {
@@ -627,8 +683,11 @@ static void press(struct Arduboy* a, uint8_t buttons) {
 
 void arduboyRun(struct Arduboy* a, uint8_t buttons) {
 	struct ArduboyState* const s = &a->s;
-	uint64_t const end = s->frameStart + ARDUBOY_FRAME;
+	uint64_t const end = s->frameStart + ARDUBOY_FRAME, began = s->cpu.cycles;
 	memset(a->high, 0, sizeof(a->high));
+	// From the state alone, so a frame's light is the same after a load
+	lightChanged(a);
+	memset(a->lightSum, 0, sizeof(a->lightSum));
 	press(a, buttons);
 	schedule(a);
 	while (s->cpu.cycles < end) {
@@ -658,6 +717,10 @@ void arduboyRun(struct Arduboy* a, uint8_t buttons) {
 		s->soundLevel += level - (s->soundLevel >> 8);
 		int32_t const out = level - (s->soundLevel >> 8);
 		a->sound[i] = (int16_t) (out > 32767 ? 32767 : out < -32768 ? -32768 : out);
+	}
+	lightRun(a, s->cpu.cycles);
+	for (unsigned i = 0; i < 3; i++) {
+		a->light[i] = (uint8_t) (a->lightSum[i] / (s->cpu.cycles - began));
 	}
 	ssdRun(&s->display, end, ARDUBOY_CLOCK);
 	s->frameStart = end;
