@@ -41,12 +41,12 @@ static uint32_t uzeboxColors[256];
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_avr_arduboy_blend", "Arduboy Flicker Blending", NULL,
 		"Some Arduboy games flicker their dots to make greys. This shows each dot as its average over the "
-		"display's last few refreshes, so the greys hold still. Longer blending steadies more games and blurs "
-		"what moves more.",
+		"display's last few refreshes, so the greys hold still. Auto: 4 refreshes while a game flickers, else "
+		"none. More refreshes blur what moves.",
 		NULL, "video",
-		{ { "disabled", "Off" }, { "2", "2 Refreshes" }, { "3", "3 Refreshes" }, { "4", "4 Refreshes" },
+		{ { "auto", "Auto" }, { "disabled", "Off" }, { "2", "2 Refreshes" }, { "3", "3 Refreshes" }, { "4", "4 Refreshes" },
 			{ "6", "6 Refreshes" }, { "8", "8 Refreshes" }, { NULL, NULL } },
-		"disabled" },
+		"auto" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 
@@ -150,10 +150,12 @@ static bool down(unsigned port, unsigned id) {
 }
 
 static void drawArduboy(void) {
-	static const struct OptionChoice blends[] = { { "2", 2 }, { "3", 3 }, { "4", 4 }, { "6", 6 }, { "8", 8 } };
-	int const blend = optionChoice(environ_cb, "arq_avr_arduboy_blend", blends, sizeof(blends) / sizeof(*blends), 0);
+	static const struct OptionChoice blends[] = { { "disabled", 0 }, { "2", 2 }, { "3", 3 }, { "4", 4 }, { "6", 6 }, { "8", 8 } };
+	static uint8_t score;
+	int const chosen = optionChoice(environ_cb, "arq_avr_arduboy_blend", blends, sizeof(blends) / sizeof(*blends), -1);
+	unsigned const blend = chosen < 0 ? ssdAutoBlend(&arduboy.s.display, &score) : (unsigned) chosen;
 	static uint8_t picture[ARDUBOY_HEIGHT][ARDUBOY_WIDTH];
-	ssdPicture(&arduboy.s.display, (unsigned) blend, picture);
+	ssdPicture(&arduboy.s.display, blend, picture);
 	const uint8_t* const in = &picture[0][0];
 	for (unsigned i = 0; i < ARDUBOY_WIDTH * ARDUBOY_HEIGHT; i++) {
 		video[i] = in[i] * 0x010101u;

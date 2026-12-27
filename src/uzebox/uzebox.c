@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "uzebox/uzebox.h"
+#include "avr/loaded.h"
 
 #include <string.h>
 
@@ -503,6 +504,7 @@ void uzeboxRun(struct Uzebox* u, const uint16_t pads[2]) {
 
 void uzeboxLoaded(struct Uzebox* u) {
 	struct UzeboxState* const s = &u->s;
+	avrLoaded(&s->cpu);
 	uint64_t const now = s->cpu.cycles;
 	s->frameStart = now;
 	s->soundTo = now;
@@ -515,17 +517,13 @@ void uzeboxLoaded(struct Uzebox* u) {
 	s->syncFell = s->syncFell > now ? now : s->syncFell;
 	s->noise = s->noise ? s->noise : 1;
 	for (unsigned i = 0; i < UZEBOX_TIMERS; i++) {
-		struct Timer* const t = &s->timers[i];
-		t->most = i == UZEBOX_T1 ? 0xFFFF : 0xFF;
-		t->count &= t->most;
-		t->top &= t->most;
-		t->slope &= 3;
-		t->pin &= 3;
-		t->numerator = 1;
-		t->divider = t->divider <= 1024 ? t->divider : 0;
-		t->at = t->at > now ? now : t->at;
-		t->origin = t->origin > t->at ? t->at : t->origin;
+		timerLoaded(&s->timers[i], now, i == UZEBOX_T1 ? 0xFFFF : 0xFF, 1, 1024);
 	}
+	loadedBool(&s->spiFlagRead);
+	loadedBool(&s->broad);
+	loadedBool(&s->ram.selected);
+	s->soundSum = loadedWithin(s->soundSum, 1 << 24);
+	s->soundLevel = loadedWithin(s->soundLevel, 1 << 24);
 	u->frameDone = false;
 	schedule(u);
 }

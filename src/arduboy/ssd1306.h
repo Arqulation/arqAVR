@@ -29,6 +29,7 @@ struct Ssd1306 {
 	uint8_t row, scan;     // the row driven next, and which of scans it goes to
 	uint64_t next;         // the cycle it is driven at
 	uint8_t scans[SSD1306_SCANS][64][16];  // by COM and segment, a bit for each dot
+	uint8_t light[SSD1306_SCANS][64];      // and the contrast each row was driven with
 };
 
 void ssdReset(struct Ssd1306* d);
@@ -36,10 +37,16 @@ void ssdReset(struct Ssd1306* d);
 void ssdRun(struct Ssd1306* d, uint64_t now, uint32_t hz);
 void ssdCommand(struct Ssd1306* d, uint8_t v);
 void ssdData(struct Ssd1306* d, uint8_t v);
-// The picture, a byte for each dot: 0, or 255 for a lit one. COM0 and SEG0 are at the panel's lower right,
-// as the Arduboy has it. With blend 0 it is what the RAM holds; else each dot's mean over the last blend
+// The picture, a byte for each dot from black to white, as a screen's levels (gamma 2.2). White is a dot lit
+// at contrast CFh, which the Arduboy's library sets, or above. COM0 and SEG0 are at the panel's lower right,
+// as the Arduboy has it. With blend 0 it is what the RAM holds; else each dot's mean light over the last blend
 // (at most SSD1306_SCANS) times its row was driven.
 void ssdPicture(const struct Ssd1306* d, unsigned blend, uint8_t out[64][128]);
+// The dots that changed at least three times in the last seven scans: many while a game flickers for greys
+unsigned ssdFlicker(const struct Ssd1306* d);
+// Once a picture: the blend a game needs, 4 while it flickers and else 0. score is kept between calls, 0 at
+// first.
+unsigned ssdAutoBlend(const struct Ssd1306* d, uint8_t* score);
 // A loaded state's fields brought into the range the chip can hold
 void ssdLoaded(struct Ssd1306* d, uint64_t now);
 

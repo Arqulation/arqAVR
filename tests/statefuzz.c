@@ -1,0 +1,121 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "arduboy/arduboy.h"
+#include "cart/cart.h"
+#include "uzebox/uzebox.h"
+
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+// statefuzz seconds seed game: loads the game's state again and again with bytes of it damaged, and runs
+// on from each. To be built with -fsanitize=address,undefined, which stop it at anything unsafe; one
+// that gets it stuck is an error too.
+
+static uint64_t noise;
+
+static uint32_t pick(uint32_t below) {
+	noise ^= noise << 13;
+	noise ^= noise >> 7;
+	noise ^= noise << 17;
+	return (uint32_t) (noise >> 32) % below;
+}
+
+static double seconds(void) {
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (double) t.tv_sec + (double) t.tv_nsec / 1e9;
+}
+
+static volatile unsigned at;
+
+static void stuck(int signal) {
+	(void) signal;
+	printf("round %u is stuck\n", at);
+	fflush(stdout);
+	abort();
+}
+
+static void damage(uint8_t* state, size_t size) {
+	static const uint8_t values[] = { 0, 1, 0x7F, 0x80, 0xFF };
+	for (unsigned n = 1 + pick(40); n; n--) {
+		size_t const place = pick((uint32_t) size);
+		// A run of bytes takes out a whole field
+		for (unsigned i = 0, run = 1 + pick(8), v = values[pick(5)], same = pick(2); i < run && place + i < size; i++) {
+			state[place + i] = (uint8_t) (same ? v : pick(256));
+		}
+	}
+}
+
+int main(int argc, char** argv) {
+	static uint8_t file[32 << 20];
+	static struct Cart cart;
+	static struct Arduboy a;
+	static struct Uzebox u;
+	FILE* const f = argc == 4 ? fopen(argv[3], "rb") : NULL;
+	size_t const size = f ? fread(file, 1, sizeof(file), f) : 0;
+	const char* why;
+	if (!f || !cartLoad(&cart, file, size, NULL, &why)) {
+		return 2;
+	}
+	fclose(f);
+	bool const ardu = cart.machine == CART_ARDUBOY;
+	uint16_t const none[2] = { 0, 0 };
+	if (ardu) {
+		arduboyInit(&a, cart.flash);
+		arduboyFx(&a, cart.fxData, cart.fxDataSize, cart.fxSave, cart.fxSaveSize);
+	} else {
+		uzeboxInit(&u, cart.flash);
+	}
+	for (unsigned i = 0; i < 200; i++) {
+		if (ardu) {
+			arduboyRun(&a, 0);
+		} else {
+			uzeboxRun(&u, none);
+		}
+	}
+	size_t const bytes = ardu ? arduboyStateSize(&a) : sizeof(u.s);
+	uint8_t* const state = ardu ? (uint8_t*) &a.s : (uint8_t*) &u.s;
+	uint8_t* const good = malloc(bytes);
+	memcpy(good, state, bytes);
+	noise = strtoull(argv[2], NULL, 0) * 0x9E3779B97F4A7C15 + 1;
+	signal(SIGALRM, stuck);
+	double const end = seconds() + atof(argv[1]);
+	unsigned round = 0;
+	double slowest = 0;
+	for (; seconds() < end; round++) {
+		memcpy(state, good, bytes);
+		// Half of them only in the machine's own fields, which are most of what can go wrong
+		size_t const own = ardu ? sizeof(a.s) - sizeof(a.s.fxChanged) : bytes;
+		damage(state, pick(2) ? bytes : own < bytes ? own : bytes);
+		double const before = seconds();
+		at = round;
+		alarm(5);
+		for (unsigned i = 0; i < 3; i++) {
+			static uint8_t picture[64][128];
+			if (ardu) {
+				if (!i) {
+					arduboyLoaded(&a);
+				}
+				arduboyRun(&a, (uint8_t) pick(256));
+				ssdPicture(&a.s.display, i * 4, picture);
+			} else {
+				if (!i) {
+					uzeboxLoaded(&u);
+				}
+				uint16_t const pads[2] = { (uint16_t) pick(4096), 0 };
+				uzeboxRun(&u, pads);
+			}
+		}
+		double const took = seconds() - before;
+		slowest = took > slowest ? took : slowest;
+	}
+	printf("seed %s: %u damaged states, all safe; the slowest three frames took %.2f s\n", argv[2], round, slowest);
+	free(good);
+	cartFree(&cart);
+	return 0;
+}

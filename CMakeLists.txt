@@ -21,7 +21,7 @@ add_subdirectory(arqulators)
 
 add_library(avr-machines STATIC src/avr/avr.c src/avr/timer.c src/avr/eeprom.c src/arduboy/ssd1306.c src/arduboy/w25q.c src/cart/cart.c src/arduboy/arduboy.c src/uzebox/uzebox.c src/uzebox/spiram.c)
 target_include_directories(avr-machines PUBLIC src)
-target_link_libraries(avr-machines PUBLIC ZLIB::ZLIB)
+target_link_libraries(avr-machines PUBLIC ZLIB::ZLIB m)
 target_compile_options(avr-machines PRIVATE -O3)
 
 # The libretro core
@@ -54,6 +54,8 @@ add_executable(avrun tests/avrun.c)
 target_link_libraries(avrun avr-machines)
 add_executable(uzerun tests/uzerun.c)
 target_link_libraries(uzerun avr-machines)
+add_executable(statefuzz tests/statefuzz.c)
+target_link_libraries(statefuzz avr-machines)
 add_executable(ssdtest tests/ssdtest.c)
 target_link_libraries(ssdtest avr-machines)
 add_executable(avrrom tests/avr/avrrom.c)

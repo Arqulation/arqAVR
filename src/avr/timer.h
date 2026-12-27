@@ -53,6 +53,10 @@ void timerCount(struct Timer* t, uint16_t value);
 // After slope, top or how it is found changed
 void timerModeSet(struct Timer* t);
 
+// A loaded state's fields brought into range: the counter's largest value, and the most its numerator and
+// divider can be
+void timerLoaded(struct Timer* t, uint64_t now, uint16_t most, uint32_t numerator, uint32_t divider);
+
 // The usual timers' registers. The clock each of CS2 to CS0 picks: 0 is stopped (or an outside clock).
 extern const uint16_t timerPrescale[8];
 // An 8-bit timer's mode and clock, from its TCCRA and TCCRB

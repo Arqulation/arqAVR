@@ -22,10 +22,9 @@ result, flag and cycle count (avrtest), and binutils in every opcode (tests/deco
   exactly in both RetroAchievements sets.
 
 - The Arduboy's timers match the data sheet in 31 checks of a program of our own (tests/avr/timers.c), and
-  its display's scan, scrolling and blending in 32 (tests/ssdtest.c).
+  its display's scan, scrolling, contrast and blending in 40 (tests/ssdtest.c).
 
-Left in milestone 1: the sound listened to; the blending option's default; the RGB LED; contrast, which
-changes nothing yet; and the half-clock bit of timer 4, which no game of the RetroAchievements set was
+Left in milestone 1: the sound listened to; the RGB LED; and the half-clock bit of timer 4, which no game of the RetroAchievements set was
 seen to use.
 
 The display's refresh rate is an estimate. Its data sheet gives the oscillator only for setting 8 (370 kHz);
@@ -80,8 +79,9 @@ reaches full speed there without a recompiler; run-ahead has little room on the 
 3. The SSD1306: commands, addressing modes, contrast, inversion, scrolling, and its own scan rate.
 4. Buttons, the speaker's two pins, the RGB LED.
 5. EEPROM saves, and EEPROM's write time.
-6. Blending of frames for games that flicker to make greys: an option. Its default is decided once the
-   scan rate is right and the games that do it are counted.
+6. Blending of frames for games that flicker to make greys: an option. Of the library's 547 files 7 do it
+   strongly, and 4 refreshes suits nearly all of them, so by default it is 4 while a game flickers, else none.
+   Its greys, and the contrast, are light as the eye adds it up, made a screen's levels by gamma 2.2.
 7. The library run in full: which games start, which don't and why.
 
 ## 2. The Uzebox
@@ -99,7 +99,8 @@ The serial flash, with its data and its save block. The library has games that n
 
 ## 4. States and achievements
 
-- States exact in run-ahead, rewind and netplay, and a damaged one refused or made safe.
+- States exact in run-ahead, rewind and netplay. A damaged one is made safe: thousands with bytes changed at
+  random ran on under the memory and undefined behaviour checkers (tests/statefuzz.c).
 - RetroAchievements: rcheevos' map of the Arduboy (registers and RAM at 0, EEPROM at 0x80000000) is what
   the core gives. For the Uzebox it says 4K of "System RAM" at 0; the core gives the RAM without the
   registers, to be checked against a real set.

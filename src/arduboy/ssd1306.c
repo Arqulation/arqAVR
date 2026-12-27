@@ -2,7 +2,9 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "arduboy/ssd1306.h"
+#include "avr/loaded.h"
 
+#include <math.h>
 #include <string.h>
 
 // The reset values are the data sheet's, section 10.1; the RAM keeps what it had,
@@ -12,6 +14,7 @@ void ssdReset(struct Ssd1306* d) {
 	memset(d, 0, sizeof(*d));
 	memcpy(d->ram, was.ram, sizeof(d->ram));
 	memcpy(d->scans, was.scans, sizeof(d->scans));
+	memcpy(d->light, was.light, sizeof(d->light));
 	d->next = was.next;
 	d->scan = was.scan;
 	d->row = was.row;
@@ -51,6 +54,7 @@ static unsigned rowOf(const struct Ssd1306* d, unsigned com) {
 static void drive(struct Ssd1306* d, unsigned com) {
 	uint8_t* const out = d->scans[d->scan][com];
 	memset(out, 0, 16);
+	d->light[d->scan][com] = d->contrast;
 	if (!d->on || com > d->multiplex) {
 		return;
 	}
@@ -209,21 +213,37 @@ void ssdData(struct Ssd1306* d, uint8_t v) {
 	}
 }
 
+// Section 8.7: a dot's current, and so its light, goes with the contrast. At 0 the panel is dim, not dark.
+#define WHITE (0xCF + 1)
+
+static uint8_t level(unsigned light, unsigned blend) {
+	static uint8_t levels[WHITE + 1];
+	if (!levels[WHITE]) {
+		for (unsigned i = 0; i <= WHITE; i++) {
+			levels[i] = (uint8_t) lrintf(255 * powf((float) i / WHITE, 1 / 2.2f));
+		}
+	}
+	unsigned const mean = light / blend;
+	return levels[mean > WHITE ? WHITE : mean];
+}
+
 void ssdPicture(const struct Ssd1306* d, unsigned blend, uint8_t out[64][128]) {
+	uint8_t const white = level(d->contrast + 1u, 1);
 	for (unsigned com = 0; com < 64; com++) {
 		uint8_t* const line = out[63 - com];
 		if (blend) {
 			// The rows before the next one have been driven in this scan, the others in the one before
-			uint8_t lit[128] = { 0 };
+			uint16_t light[128] = { 0 };
 			unsigned const last = d->scan + SSD1306_SCANS - (com >= d->row);
 			for (unsigned i = 0; i < blend; i++) {
-				const uint8_t* const bits = d->scans[(last - i) % SSD1306_SCANS][com];
+				unsigned const scan = (last - i) % SSD1306_SCANS, each = d->light[scan][com] + 1u;
+				const uint8_t* const bits = d->scans[scan][com];
 				for (unsigned x = 0; x < 128; x++) {
-					lit[x] += bits[x >> 3] >> (x & 7) & 1;
+					light[x] = (uint16_t) (light[x] + (bits[x >> 3] >> (x & 7) & 1) * each);
 				}
 			}
 			for (unsigned x = 0; x < 128; x++) {
-				line[x] = (uint8_t) (lit[127 - x] * 255 / blend);
+				line[x] = level(light[127 - x], blend);
 			}
 			continue;
 		}
@@ -235,9 +255,43 @@ void ssdPicture(const struct Ssd1306* d, unsigned blend, uint8_t out[64][128]) {
 		const uint8_t* const ram = d->ram[row >> 3];
 		for (unsigned x = 0; x < 128; x++) {
 			bool const lit = d->allOn || (ram[127 - x] >> (row & 7) & 1) != d->inverted;
-			line[x] = lit ? 255 : 0;
+			line[x] = lit ? white : 0;
 		}
 	}
+}
+
+unsigned ssdFlicker(const struct Ssd1306* d) {
+	unsigned count = 0;
+	for (unsigned com = 0; com < 64; com++) {
+		for (unsigned half = 0; half < 16; half += 8) {
+			uint64_t last, ones = 0, twos = 0, three = 0;
+			memcpy(&last, d->scans[(d->scan + 1) % SSD1306_SCANS][com] + half, 8);
+			for (unsigned i = 2; i < SSD1306_SCANS; i++) {
+				uint64_t now;
+				memcpy(&now, d->scans[(d->scan + i) % SSD1306_SCANS][com] + half, 8);
+				// Each dot's changes, counted across the bits
+				uint64_t const turned = now ^ last;
+				three |= twos & turned;
+				twos |= ones & turned;
+				ones ^= turned;
+				last = now;
+			}
+			for (; three; three &= three - 1) {
+				count++;
+			}
+		}
+	}
+	return count;
+}
+
+// What moves turns few dots that often: of the library's 547 files, 7 flicker, with 477 dots a frame and more,
+// and the next has 68.
+unsigned ssdAutoBlend(const struct Ssd1306* d, uint8_t* score) {
+	unsigned const on = *score & 0x80, points = *score & 0x7F;
+	unsigned const now = ssdFlicker(d) >= 150 ? (points + 2 > 60 ? 60 : points + 2) : points ? points - 1 : 0;
+	bool const blend = on ? now > 0 : now >= 20;
+	*score = (uint8_t) (now | (blend ? 0x80 : 0));
+	return blend ? 4 : 0;
 }
 
 void ssdLoaded(struct Ssd1306* d, uint64_t now) {
@@ -250,6 +304,12 @@ void ssdLoaded(struct Ssd1306* d, uint64_t now) {
 	d->startLine &= 63;
 	d->offset &= 63;
 	d->multiplex &= 63;
+	loadedBool(&d->on);
+	loadedBool(&d->allOn);
+	loadedBool(&d->inverted);
+	loadedBool(&d->remapColumns);
+	loadedBool(&d->remapRows);
+	loadedBool(&d->scrolling);
 	d->row &= 63;
 	d->scan %= SSD1306_SCANS;
 	d->scrollFirst &= 7;

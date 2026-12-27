@@ -100,7 +100,10 @@ int main(void) {
 	check(lit(&d, 30, 12), "and goes up");
 	SEND(&d, 0x2E, 0xA3, 0, 64);
 
-	// Lit in one scan of four: a quarter of the light over any four, and none of it moves
+	// Lit in one scan of four: a quarter of the light over any four, and none of it moves. A quarter of the
+	// light is level 136 of 255 at gamma 2.2.
+	SEND(&d, 0x81, 0xCF);
+	scans(&d, 1);
 	memset(d.ram, 0, sizeof(d.ram));
 	for (unsigned i = 0; i < 16; i++) {
 		d.ram[0][5] = i % 4 == 0;
@@ -108,15 +111,38 @@ int main(void) {
 		scans(&d, 1);
 		if (i >= 8) {
 			ssdPicture(&d, 4, out);
-			check(out[63][122] == 63, "a quarter lit is a quarter bright");
+			check(out[63][122] == 136, "a quarter lit is a quarter bright");
 			ssdPicture(&d, 8, out);
-			check(out[63][122] == 63, "over eight too");
+			check(out[63][122] == 136, "over eight too");
 		}
 	}
+	// Of 128 * 64 dots, those turned on and off: every scan 6 times in 7 scans, every second one 3, every
+	// third 2
+	for (unsigned every = 1; every <= 3; every++) {
+		uint8_t score = 0;
+		unsigned most = 0, blend = 0;
+		for (unsigned i = 0; i < 60; i++) {
+			memset(d.ram, i / every % 2 ? 0xFF : 0, sizeof(d.ram));
+			scans(&d, 1);
+			unsigned const n = i >= 8 ? ssdFlicker(&d) : 0;
+			most = n > most ? n : most;
+			blend = ssdAutoBlend(&d, &score);
+		}
+		check(most == (every < 3 ? 128 * 64 : 0), "the dots that flicker");
+		check(blend == (every < 3 ? 4 : 0), "the automatic blending");
+	}
+	memset(d.ram, 0, sizeof(d.ram));
 	SEND(&d, 0xA7);
 	scans(&d, 8);
 	ssdPicture(&d, 8, out);
 	check(out[0][0] == 255, "inverted");
+	// 52 of 208: the same quarter, by contrast
+	SEND(&d, 0x81, 51);
+	ssdPicture(&d, 0, out);
+	check(out[0][0] == 136, "contrast");
+	scans(&d, 8);
+	ssdPicture(&d, 2, out);
+	check(out[0][0] == 136, "contrast blended");
 	SEND(&d, 0xAE);
 	scans(&d, 8);
 	ssdPicture(&d, 8, out);

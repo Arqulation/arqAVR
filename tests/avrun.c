@@ -15,23 +15,9 @@
 // had sound, and its speed. -b presses the buttons in a set order (else none are). -p writes the last picture there, as
 // NUMBER.pgm by the game's place in the list. -g blends that many of the display's scans. With -c, also its flicker:
 // the dots that change at least three times in seven scans, a frame, and then how much a dot changes from
-// one picture to the next (thousandths of white) with no blending and with 2, 3, 4, 6 and 8 scans.
-
-static unsigned flickering(const struct Ssd1306* d) {
-	unsigned count = 0;
-	for (unsigned com = 0; com < 64; com++) {
-		for (unsigned x = 0; x < 128; x++) {
-			unsigned turns = 0, last = 2;
-			for (unsigned i = 1; i < SSD1306_SCANS; i++) {
-				unsigned const lit = d->scans[(d->scan + i) % SSD1306_SCANS][com][x >> 3] >> (x & 7) & 1;
-				turns += last != 2 && lit != last;
-				last = lit;
-			}
-			count += turns >= 3;
-		}
-	}
-	return count;
-}
+// one picture to the next (thousandths of white) with no blending and with 2, 3, 4, 6 and 8 scans, and
+// the frames the automatic
+// blending was on for, and the least and most contrast after half a second.
 
 int main(int argc, char** argv) {
 	unsigned frames = 600, number = 0, blend = 0;
@@ -81,6 +67,8 @@ int main(int argc, char** argv) {
 		static uint8_t blended[6][2][64][128];
 		uint64_t flicker = 0, moved[6] = { 0 };
 		bool half = false;
+		uint8_t dimmest = 255, brightest = 0, score = 0;
+		unsigned blending = 0;
 		struct timespec t0, t1;
 		clock_gettime(CLOCK_MONOTONIC, &t0);
 		for (unsigned n = 0; n < frames; n++) {
@@ -100,7 +88,11 @@ int main(int argc, char** argv) {
 			heard += high - low > 200;
 			half |= (a.s.data[0xC4] & 0x40) != 0;
 			if (flickers) {
-				flicker += flickering(&a.s.display);
+				uint8_t const contrast = a.s.display.contrast;
+				dimmest = n >= 30 && contrast < dimmest ? contrast : dimmest;
+				brightest = n >= 30 && contrast > brightest ? contrast : brightest;
+				blending += ssdAutoBlend(&a.s.display, &score) != 0;
+				flicker += ssdFlicker(&a.s.display);
 				for (unsigned k = 0; k < 6; k++) {
 					uint8_t* const now = blended[k][n & 1][0];
 					const uint8_t* const before = blended[k][~n & 1][0];
@@ -123,7 +115,7 @@ int main(int argc, char** argv) {
 			for (unsigned k = 0; k < 6; k++) {
 				printf(" %5.1f", (double) moved[k] / 255 / frames / (64 * 128) * 1000);
 			}
-			printf("%s\n", half ? " half clocks" : "");
+			printf(" auto %u contrast %u %u%s\n", blending, dimmest, brightest, half ? " half clocks" : "");
 		}
 		if (folder) {
 			char name[4096];

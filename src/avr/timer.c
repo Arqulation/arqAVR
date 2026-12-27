@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "avr/timer.h"
+#include "avr/loaded.h"
 
 static uint64_t ticksAt(const struct Timer* t, uint64_t cycle) {
 	return (cycle - t->origin) * t->numerator / t->divider;
@@ -207,6 +208,25 @@ void timerModeSet(struct Timer* t) {
 	if (t->topIsA) {
 		t->top = t->compare[0];
 	}
+}
+
+void timerLoaded(struct Timer* t, uint64_t now, uint16_t most, uint32_t numerator, uint32_t divider) {
+	loadedBool(&t->level);
+	loadedBool(&t->down);
+	loadedBool(&t->blocked);
+	loadedBool(&t->topIsCapture);
+	loadedBool(&t->topIsA);
+	loadedBool(&t->topOverflows);
+	t->most = most;
+	t->count &= most;
+	t->top &= most;
+	t->slope &= 3;
+	t->pin &= 3;
+	t->numerator = t->numerator && t->numerator <= numerator ? t->numerator : 1;
+	t->divider = t->divider <= divider ? t->divider : 0;
+	// They are caught up once a frame at least; far behind, one would take hours to
+	t->at = t->at > now || now - t->at > 1 << 21 ? now : t->at;
+	t->origin = t->origin > t->at ? t->at : t->origin;
 }
 
 const uint16_t timerPrescale[8] = { 0, 1, 8, 64, 256, 1024, 0, 0 };

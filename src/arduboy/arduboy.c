@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "arduboy/arduboy.h"
+#include "avr/loaded.h"
 
 #include <string.h>
 
@@ -668,6 +669,7 @@ void arduboyRun(struct Arduboy* a, uint8_t buttons) {
 
 void arduboyLoaded(struct Arduboy* a) {
 	struct ArduboyState* const s = &a->s;
+	avrLoaded(&s->cpu);
 	uint64_t const now = s->cpu.cycles;
 	ssdLoaded(&s->display, now);
 	// The frame starts within an instruction of the clock
@@ -675,17 +677,15 @@ void arduboyLoaded(struct Arduboy* a) {
 		s->frameStart = now;
 	}
 	for (unsigned i = 0; i < ARDUBOY_TIMERS; i++) {
-		struct Timer* const t = &s->timers[i];
-		t->most = i == ARDUBOY_T0 ? 0xFF : i == ARDUBOY_T4 ? 0x3FF : 0xFFFF;
-		t->count &= t->most;
-		t->top &= t->most;
-		t->slope &= 3;
-		t->pin &= 3;
-		t->numerator = t->numerator && t->numerator <= 36 ? t->numerator : 1;
-		t->divider = t->divider <= 6u << 14 ? t->divider : 0;
-		t->at = t->at > now ? now : t->at;
-		t->origin = t->origin > t->at ? t->at : t->origin;
+		timerLoaded(&s->timers[i], now, i == ARDUBOY_T0 ? 0xFF : i == ARDUBOY_T4 ? 0x3FF : 0xFFFF, 36, 6u << 14);
 	}
+	loadedBool(&s->spiFlagRead);
+	loadedBool(&s->adcFirst);
+	loadedBool(&s->kit);
+	loadedBool(&s->fx.selected);
+	loadedBool(&s->fx.enabled);
+	loadedBool(&s->fx.asleep);
+	s->soundLevel = loadedWithin(s->soundLevel, 1 << 24);
 	for (unsigned i = 0; i < 2; i++) {
 		s->pinSince[i] = s->frameStart;
 	}
