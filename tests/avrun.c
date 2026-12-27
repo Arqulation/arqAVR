@@ -10,15 +10,33 @@
 #include <time.h>
 #include <zlib.h>
 
-// avrun [-f frames] [-p folder] [-b] games: runs each game and prints a line: the checksum of all its
+// avrun [-f frames] [-p folder] [-b] [-g scans] [-c] games: runs each game and prints a line: the checksum of all its
 // pictures and all its sound, the dots lit at the end, how many frames changed the picture, how many
 // had sound, and its speed. -b presses the buttons in a set order (else none are). -p writes the last picture there, as
-// NUMBER.pgm by the game's place in the list.
+// NUMBER.pgm by the game's place in the list. -g blends that many of the display's scans. With -c, also its flicker:
+// the dots that change at least three times in seven scans, a frame, and then how much a dot changes from
+// one picture to the next (thousandths of white) with no blending and with 2, 3, 4, 6 and 8 scans.
+
+static unsigned flickering(const struct Ssd1306* d) {
+	unsigned count = 0;
+	for (unsigned com = 0; com < 64; com++) {
+		for (unsigned x = 0; x < 128; x++) {
+			unsigned turns = 0, last = 2;
+			for (unsigned i = 1; i < SSD1306_SCANS; i++) {
+				unsigned const lit = d->scans[(d->scan + i) % SSD1306_SCANS][com][x >> 3] >> (x & 7) & 1;
+				turns += last != 2 && lit != last;
+				last = lit;
+			}
+			count += turns >= 3;
+		}
+	}
+	return count;
+}
 
 int main(int argc, char** argv) {
-	unsigned frames = 600, number = 0;
+	unsigned frames = 600, number = 0, blend = 0;
 	const char* folder = NULL;
-	bool press = false;
+	bool press = false, flickers = false;
 	static struct Cart cart;
 	static struct Arduboy a;
 	for (int i = 1; i < argc; i++) {
@@ -30,8 +48,16 @@ int main(int argc, char** argv) {
 			folder = argv[++i];
 			continue;
 		}
+		if (!strcmp(argv[i], "-g") && i + 1 < argc) {
+			blend = (unsigned) atoi(argv[++i]) % (SSD1306_SCANS + 1);
+			continue;
+		}
 		if (!strcmp(argv[i], "-b")) {
 			press = true;
+			continue;
+		}
+		if (!strcmp(argv[i], "-c")) {
+			flickers = true;
 			continue;
 		}
 		number++;
@@ -51,12 +77,16 @@ int main(int argc, char** argv) {
 		uint32_t pictures = 0, sounds = 0, last = 0;
 		unsigned changed = 0, heard = 0, lit = 0;
 		static uint8_t picture[64][128];
+		static const uint8_t blends[6] = { 0, 2, 3, 4, 6, 8 };
+		static uint8_t blended[6][2][64][128];
+		uint64_t flicker = 0, moved[6] = { 0 };
+		bool half = false;
 		struct timespec t0, t1;
 		clock_gettime(CLOCK_MONOTONIC, &t0);
 		for (unsigned n = 0; n < frames; n++) {
 			static const uint8_t order[] = { ARDUBOY_A, 0, ARDUBOY_B, 0, ARDUBOY_RIGHT, ARDUBOY_A, ARDUBOY_DOWN, 0, ARDUBOY_LEFT, ARDUBOY_UP };
 			arduboyRun(&a, press && n >= 120 && n % 20 < 8 ? order[n / 20 % sizeof(order)] : 0);
-			ssdPicture(&a.s.display, picture);
+			ssdPicture(&a.s.display, blend, picture);
 			uint32_t const crc = (uint32_t) crc32(0, picture[0], sizeof(picture));
 			changed += crc != last;
 			last = crc;
@@ -68,6 +98,18 @@ int main(int argc, char** argv) {
 				high = a.sound[k] > high ? a.sound[k] : high;
 			}
 			heard += high - low > 200;
+			half |= (a.s.data[0xC4] & 0x40) != 0;
+			if (flickers) {
+				flicker += flickering(&a.s.display);
+				for (unsigned k = 0; k < 6; k++) {
+					uint8_t* const now = blended[k][n & 1][0];
+					const uint8_t* const before = blended[k][~n & 1][0];
+					ssdPicture(&a.s.display, blends[k], blended[k][n & 1]);
+					for (unsigned j = 0; n && j < 64 * 128; j++) {
+						moved[k] += (unsigned) abs(now[j] - before[j]);
+					}
+				}
+			}
 		}
 		clock_gettime(CLOCK_MONOTONIC, &t1);
 		for (unsigned k = 0; k < sizeof(picture); k++) {
@@ -76,6 +118,13 @@ int main(int argc, char** argv) {
 		double const seconds = (double) (t1.tv_sec - t0.tv_sec) + (double) (t1.tv_nsec - t0.tv_nsec) / 1e9;
 		printf("%3u %08x %08x lit %4u changed %4u heard %4u pc %04x %s %6.0f fps %s\n", number, pictures, sounds, lit, changed, heard, a.s.cpu.pc,
 			cart.fxData ? "FX" : "  ", frames / seconds, strrchr(argv[i], '/') ? strrchr(argv[i], '/') + 1 : argv[i]);
+		if (flickers) {
+			printf("    flicker %5.0f moved", (double) flicker / frames);
+			for (unsigned k = 0; k < 6; k++) {
+				printf(" %5.1f", (double) moved[k] / 255 / frames / (64 * 128) * 1000);
+			}
+			printf("%s\n", half ? " half clocks" : "");
+		}
 		if (folder) {
 			char name[4096];
 			snprintf(name, sizeof(name), "%s/%03u.pgm", folder, number);

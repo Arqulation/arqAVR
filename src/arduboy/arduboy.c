@@ -258,6 +258,7 @@ static void spiSend(struct Arduboy* a, uint8_t v) {
 			a->s.kit = lines == 0x40;
 			pinsNow(a, now);
 		}
+		ssdRun(&a->s.display, now, ARDUBOY_CLOCK);
 		if (d[PORTD] & 0x10) {
 			ssdData(&a->s.display, v);
 		} else {
@@ -657,6 +658,7 @@ void arduboyRun(struct Arduboy* a, uint8_t buttons) {
 		int32_t const out = level - (s->soundLevel >> 8);
 		a->sound[i] = (int16_t) (out > 32767 ? 32767 : out < -32768 ? -32768 : out);
 	}
+	ssdRun(&s->display, end, ARDUBOY_CLOCK);
 	s->frameStart = end;
 	// SP and SREG where achievements look for them
 	s->data[0x5D] = (uint8_t) s->cpu.sp;
@@ -666,8 +668,8 @@ void arduboyRun(struct Arduboy* a, uint8_t buttons) {
 
 void arduboyLoaded(struct Arduboy* a) {
 	struct ArduboyState* const s = &a->s;
-	ssdLoaded(&s->display);
 	uint64_t const now = s->cpu.cycles;
+	ssdLoaded(&s->display, now);
 	// The frame starts within an instruction of the clock
 	if (s->frameStart > now || now - s->frameStart > 64) {
 		s->frameStart = now;

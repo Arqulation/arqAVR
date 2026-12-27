@@ -5,12 +5,17 @@
 
 #include <string.h>
 
-// The reset values are the data sheet's, section 10.1; the RAM keeps what it had.
+// The reset values are the data sheet's, section 10.1; the RAM keeps what it had,
+// and what was driven stays driven.
 void ssdReset(struct Ssd1306* d) {
-	uint8_t ram[8][128];
-	memcpy(ram, d->ram, sizeof(ram));
+	struct Ssd1306 const was = *d;
 	memset(d, 0, sizeof(*d));
-	memcpy(d->ram, ram, sizeof(ram));
+	memcpy(d->ram, was.ram, sizeof(d->ram));
+	memcpy(d->scans, was.scans, sizeof(d->scans));
+	d->next = was.next;
+	d->scan = was.scan;
+	d->row = was.row;
+	d->areaRows = 64;
 	d->addressing = 2;
 	d->columnEnd = 127;
 	d->pageEnd = 7;
@@ -32,6 +37,85 @@ static uint8_t arguments(uint8_t command) {
 		return 6;
 	default:
 		return 0;
+	}
+}
+
+// Which row of the RAM a COM shows: scanned from the last with remapping, moved by the offset and start
+// line, and by what the scroll area has gone
+static unsigned rowOf(const struct Ssd1306* d, unsigned com) {
+	unsigned const scan = ((d->remapRows ? d->multiplex - com : com) + d->offset) & 63;
+	unsigned const row = (scan + d->startLine) & 63, in = row - d->areaTop;
+	return d->scrolled && in < d->areaRows ? (d->areaTop + (in + d->scrolled) % d->areaRows) & 63 : row;
+}
+
+static void drive(struct Ssd1306* d, unsigned com) {
+	uint8_t* const out = d->scans[d->scan][com];
+	memset(out, 0, 16);
+	if (!d->on || com > d->multiplex) {
+		return;
+	}
+	unsigned const row = rowOf(d, com);
+	const uint8_t* const ram = d->ram[row >> 3];
+	if (d->allOn) {
+		memset(out, 0xFF, 16);
+		return;
+	}
+	for (unsigned x = 0; x < 16; x++) {
+		// Eight segments' bits of the row, brought together by a multiplication
+		uint64_t eight = 0;
+		for (unsigned i = 0; i < 8; i++) {
+			eight |= (uint64_t) ram[x * 8 + i] << 8 * i;
+		}
+		eight = eight >> (row & 7) & 0x0101010101010101;
+		out[x] = (uint8_t) ((eight * 0x0102040810204080 >> 56) ^ (d->inverted ? 0xFF : 0));
+	}
+}
+
+static void scrollStep(struct Ssd1306* d) {
+	for (unsigned page = d->scrollFirst; page <= d->scrollLast; page++) {
+		uint8_t* const p = d->ram[page];
+		if (d->scrollColumns > 0) {
+			uint8_t const last = p[127];
+			memmove(p + 1, p, 127);
+			p[0] = last;
+		} else {
+			uint8_t const first = p[0];
+			memmove(p, p + 1, 127);
+			p[127] = first;
+		}
+	}
+	d->scrolled = d->areaRows ? (uint8_t) ((d->scrolled + d->scrollRows) % d->areaRows) : 0;
+}
+
+// The oscillator by command D5h. The data sheet has 370 kHz for its reset setting, 8, and only says that
+// more is faster; 540 for 15 is another's estimate, to be measured, and the rest is a line through both.
+static uint32_t oscillator(uint8_t setting) {
+	return (uint32_t) (370000 + (setting - 8) * 170000 / 7);
+}
+
+void ssdRun(struct Ssd1306* d, uint64_t now, uint32_t hz) {
+	if (now < d->next) {
+		return;
+	}
+	// Section 8.3: a row is phase 1, phase 2 and a pulse of 50 clocks
+	unsigned const clocks = ((d->clock & 15) + 1u) * ((d->precharge & 15) + (d->precharge >> 4) + 50u);
+	uint32_t const cycles = (uint32_t) ((uint64_t) hz * clocks / oscillator(d->clock >> 4));
+	static const uint16_t every[8] = { 5, 64, 128, 256, 3, 4, 25, 2 };
+	while (d->next <= now) {
+		drive(d, d->row);
+		d->next += cycles;
+		if (d->row++ < d->multiplex) {
+			continue;
+		}
+		for (unsigned com = d->row; com < 64; com++) {
+			memset(d->scans[d->scan][com], 0, 16);
+		}
+		d->row = 0;
+		d->scan = (d->scan + 1) % SSD1306_SCANS;
+		if (d->scrolling && ++d->scrollWait >= every[d->scrollEvery]) {
+			d->scrollWait = 0;
+			scrollStep(d);
+		}
 	}
 }
 
@@ -60,6 +144,24 @@ static void act(struct Ssd1306* d, uint8_t c) {
 			d->page = d->pageStart = a[0] & 7;
 			d->pageEnd = a[1] & 7;
 			break;
+		case 0x26: case 0x27: case 0x29: case 0x2A:
+			d->scrollColumns = c == 0x26 || c == 0x29 ? 1 : -1;
+			d->scrollFirst = a[1] & 7;
+			d->scrollEvery = a[2] & 7;
+			d->scrollLast = a[3] & 7;
+			d->scrollRows = c >= 0x29 ? a[4] & 63 : 0;
+			break;
+		case 0x2E: case 0x2F:
+			// Stopped, the rows are back in their places: the data sheet has the RAM rewritten then
+			d->scrolling = c & 1;
+			d->scrollWait = 0;
+			d->scrolled = d->scrolling ? d->scrolled : 0;
+			break;
+		case 0xA3:
+			d->areaTop = a[0] & 63;
+			d->areaRows = (a[1] & 127) > 64 ? 64 : a[1] & 127;
+			d->scrolled = 0;
+			break;
 		case 0x81: d->contrast = a[0]; break;
 		case 0xA0: case 0xA1: d->remapColumns = c & 1; break;
 		case 0xA4: case 0xA5: d->allOn = c & 1; break;
@@ -69,7 +171,7 @@ static void act(struct Ssd1306* d, uint8_t c) {
 		case 0xD3: d->offset = a[0] & 63; break;
 		case 0xD5: d->clock = a[0]; break;
 		case 0xD9: d->precharge = a[0]; break;
-		default: break;  // scrolling is to come; the rest changes nothing seen
+		default: break;  // the rest changes nothing seen
 		}
 	}
 }
@@ -107,16 +209,29 @@ void ssdData(struct Ssd1306* d, uint8_t v) {
 	}
 }
 
-void ssdPicture(const struct Ssd1306* d, uint8_t out[64][128]) {
+void ssdPicture(const struct Ssd1306* d, unsigned blend, uint8_t out[64][128]) {
 	for (unsigned com = 0; com < 64; com++) {
 		uint8_t* const line = out[63 - com];
+		if (blend) {
+			// The rows before the next one have been driven in this scan, the others in the one before
+			uint8_t lit[128] = { 0 };
+			unsigned const last = d->scan + SSD1306_SCANS - (com >= d->row);
+			for (unsigned i = 0; i < blend; i++) {
+				const uint8_t* const bits = d->scans[(last - i) % SSD1306_SCANS][com];
+				for (unsigned x = 0; x < 128; x++) {
+					lit[x] += bits[x >> 3] >> (x & 7) & 1;
+				}
+			}
+			for (unsigned x = 0; x < 128; x++) {
+				line[x] = (uint8_t) (lit[127 - x] * 255 / blend);
+			}
+			continue;
+		}
 		if (!d->on || com > d->multiplex) {
 			memset(line, 0, 128);
 			continue;
 		}
-		// The row this COM shows: scanned from the last with remapping, moved by the offset and start line
-		unsigned const scan = ((d->remapRows ? d->multiplex - com : com) + d->offset) & 63;
-		unsigned const row = (scan + d->startLine) & 63;
+		unsigned const row = rowOf(d, com);
 		const uint8_t* const ram = d->ram[row >> 3];
 		for (unsigned x = 0; x < 128; x++) {
 			bool const lit = d->allOn || (ram[127 - x] >> (row & 7) & 1) != d->inverted;
@@ -125,7 +240,7 @@ void ssdPicture(const struct Ssd1306* d, uint8_t out[64][128]) {
 	}
 }
 
-void ssdLoaded(struct Ssd1306* d) {
+void ssdLoaded(struct Ssd1306* d, uint64_t now) {
 	d->column &= 127;
 	d->columnStart &= 127;
 	d->columnEnd &= 127;
@@ -135,6 +250,17 @@ void ssdLoaded(struct Ssd1306* d) {
 	d->startLine &= 63;
 	d->offset &= 63;
 	d->multiplex &= 63;
+	d->row &= 63;
+	d->scan %= SSD1306_SCANS;
+	d->scrollFirst &= 7;
+	d->scrollLast &= 7;
+	d->scrollEvery &= 7;
+	d->areaTop &= 63;
+	d->areaRows = d->areaRows > 64 ? 64 : d->areaRows;
+	// At most one row's time ahead: the slowest is 16 * 80 clocks of the slowest oscillator
+	if (d->next > now + 1000000 || now > d->next + 1000000) {
+		d->next = now;
+	}
 	d->addressing = d->addressing > 2 ? 2 : d->addressing;
 	if (d->need && (d->got >= 6 || d->need > 6 - d->got)) {
 		d->need = d->got = 0;

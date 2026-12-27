@@ -21,9 +21,16 @@ result, flag and cycle count (avrtest), and binutils in every opcode (tests/deco
 - Pictures and sound are the same on x86-64 and 64-bit ARM where both were run, and save states replay
   exactly in both RetroAchievements sets.
 
-Left in milestone 1: the sound listened to, and the timers tested by programs of our own (gcc-avr); the
-display's scan rate, then the blending option for games that flicker to make greys; the display's
-scrolling commands, the RGB LED, and the half-clock bit of timer 4.
+- The Arduboy's timers match the data sheet in 31 checks of a program of our own (tests/avr/timers.c), and
+  its display's scan, scrolling and blending in 32 (tests/ssdtest.c).
+
+Left in milestone 1: the sound listened to; the blending option's default; the RGB LED; contrast, which
+changes nothing yet; and the half-clock bit of timer 4, which no game of the RetroAchievements set was
+seen to use.
+
+The display's refresh rate is an estimate. Its data sheet gives the oscillator only for setting 8 (370 kHz);
+the Arduboy's library uses 15, for which another's estimate of 540 kHz is taken: 128 refreshes a second. A
+real Arduboy filmed or measured would settle it.
 
 Left in milestone 2: the SD card; the sound listened to; the resistors' colours; the
 picture's edges.

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libretro.h"
 #include "files.h"
+#include "options.h"
 #include "cart/cart.h"
 #include "arduboy/arduboy.h"
 #include "uzebox/uzebox.h"
@@ -35,6 +36,27 @@ static struct Uzebox uzebox;
 static uint32_t video[UZEBOX_WIDTH * UZEBOX_HEIGHT];
 static uint32_t uzeboxColors[256];
 
+// The sections and their order are Arqulators' (docs/OPTIONS.md), the same in every arq emulator. Keys
+// and values stay as they are: saved settings use them.
+static struct retro_core_option_v2_definition optionDefinitions[] = {
+	{ "arq_avr_arduboy_blend", "Arduboy Flicker Blending", NULL,
+		"Some Arduboy games flicker their dots to make greys. This shows each dot as its average over the "
+		"display's last few refreshes, so the greys hold still. Longer blending steadies more games and blurs "
+		"what moves more.",
+		NULL, "video",
+		{ { "disabled", "Off" }, { "2", "2 Refreshes" }, { "3", "3 Refreshes" }, { "4", "4 Refreshes" },
+			{ "6", "6 Refreshes" }, { "8", "8 Refreshes" }, { NULL, NULL } },
+		"disabled" },
+	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
+};
+
+static struct retro_core_option_v2_category categories[] = {
+	{ "video", "Video", "How the Arduboy's display looks to the eye." },
+	{ NULL, NULL, NULL },
+};
+
+static struct retro_core_options_v2 options = { categories, optionDefinitions };
+
 void retro_set_environment(retro_environment_t cb) {
 	environ_cb = cb;
 	static const struct retro_controller_description pads[] = {
@@ -44,6 +66,7 @@ void retro_set_environment(retro_environment_t cb) {
 		{ pads, 1 }, { pads, 1 }, { NULL, 0 },
 	};
 	cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, (void*) info);
+	optionsGive(cb, &options);
 	arqVfsSetup(cb);
 }
 
@@ -127,8 +150,10 @@ static bool down(unsigned port, unsigned id) {
 }
 
 static void drawArduboy(void) {
+	static const struct OptionChoice blends[] = { { "2", 2 }, { "3", 3 }, { "4", 4 }, { "6", 6 }, { "8", 8 } };
+	int const blend = optionChoice(environ_cb, "arq_avr_arduboy_blend", blends, sizeof(blends) / sizeof(*blends), 0);
 	static uint8_t picture[ARDUBOY_HEIGHT][ARDUBOY_WIDTH];
-	ssdPicture(&arduboy.s.display, picture);
+	ssdPicture(&arduboy.s.display, (unsigned) blend, picture);
 	const uint8_t* const in = &picture[0][0];
 	for (unsigned i = 0; i < ARDUBOY_WIDTH * ARDUBOY_HEIGHT; i++) {
 		video[i] = in[i] * 0x010101u;
@@ -154,6 +179,7 @@ static void playMono(const int16_t* in, size_t count) {
 
 void retro_run(void) {
 	input_poll_cb();
+	optionsRefresh(environ_cb);
 	if (isUzebox()) {
 		uint16_t pads[2] = { 0, 0 };
 		// libretro's buttons are numbered in the order a SNES pad sends them
