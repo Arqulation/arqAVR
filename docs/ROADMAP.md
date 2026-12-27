@@ -31,7 +31,9 @@ picture's edges.
 
 Speed: a Uzebox game runs at about 430 to 610 frames a second on the fast cores of the RP5, Classic and
 Nova, 2.5 times what it did. The Uzebox's colour clock is a timer that wraps every cycle, and stepping
-through that was two thirds of the time. An RK3566 is still to be measured.
+through that was two thirds of the time. On an RK3566 six Uzebox
+   games ran at 77 to 102 frames a second and four Arduboy games at 149 to 502, so the interpreter
+   reaches full speed there without a recompiler; run-ahead has little room on the Uzebox.
 
 ## Decisions
 
