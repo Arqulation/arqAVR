@@ -198,6 +198,7 @@ static void timerFourMode(struct Arduboy* a) {
 	unsigned const pll = (d[PLLFRQ] & 15) == 10 ? 6 : 3, postscale = d[PLLFRQ] >> 4 & 3;
 	t->numerator = postscale && d[PLLCSR] & 2 ? pll * over[postscale] : 6;
 	t->divider = clock ? 6u << (clock - 1) : 0;
+	t->topOverflows = true;
 	unsigned const com = d[TCCR4A] >> 6;
 	// In PWM, 1 is 2 with the inverted output on the other pin as well
 	t->pin = (uint8_t) (pwm && com == 1 ? PIN_CLEAR : com);

@@ -3,12 +3,12 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
 // Runs on the Uzebox: checks the SPI RAM in each of its modes, reading SPDR as each byte ends and also a
-// byte late, and leaves a result for each check in the EEPROM from address 0: 1 is right. Address 31 gets
-// 0xA5 at the end, and uzerom prints them:
+// byte late, and leaves a result for each check in the EEPROM from address 0: 1 is right. Address 63 gets
+// 0xA5 at the end, and avrrom prints them:
 //
 //     avr-gcc -mmcu=atmega644 -Os -o spiram.elf tests/avr/spiram.c
 //     avr-objcopy -O binary spiram.elf spiram.bin
-//     uzerom spiram.bin
+//     avrrom uzebox spiram.bin
 #include <avr/eeprom.h>
 #include <avr/io.h>
 
@@ -119,7 +119,7 @@ int main(void) {
 	// Not selected, nothing answers
 	result(swap(0) == 0xFF);
 
-	eeprom_write_byte((uint8_t*) 31, 0xA5);
+	eeprom_write_byte((uint8_t*) 63, 0xA5);
 	for (;;) {
 	}
 }

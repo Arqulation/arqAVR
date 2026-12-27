@@ -38,6 +38,7 @@ struct Timer {
 	bool blocked;         // the count was just written: no match until it moves
 	bool topIsCapture;
 	bool topIsA;          // top follows compare[0]
+	bool topOverflows;    // the end of every slope is an overflow (timer 4), not only the largest count
 };
 
 // Told when channel A's pin changes, at that cycle

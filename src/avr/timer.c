@@ -121,7 +121,7 @@ void timerCatchUp(struct Timer* t, uint64_t now, TimerEdge edge, void* user) {
 				if (t->pin >= PIN_CLEAR) {
 					setPin(t, t->pin == PIN_CLEAR, cycle, edge, user);
 				}
-			} else if (value == t->most) {
+			} else if (value == t->most || t->topOverflows) {
 				t->flags |= TIMER_OVERFLOW;
 			}
 		} else if (t->down) {
