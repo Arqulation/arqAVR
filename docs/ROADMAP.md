@@ -54,7 +54,9 @@ one cycle short and two are 261 lines, 0.4% fast. The core gives the frontend as
 each frame really made, so their pitch holds and the frontend's rate control takes up the difference.
 The one cycle isn't explained by a manual yet.
 
-Beside its sibling emulators it still lacks: release and nightly builds, AppImages and Android packages, and two
+Each night that main has changed, GitHub builds the cores, AppImages and APK (.github/workflows/nightly.yml).
+
+Beside its sibling emulators it still lacks: a release and its workflow, and two
 players on one link (neither console has a common link cable). It has cheats, soft patches, screen colors and the
 left stick as the D-pad as they do.
 
