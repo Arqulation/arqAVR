@@ -427,12 +427,29 @@ static void ioBit(struct Uzebox* u, uint16_t at, unsigned bit, bool set) {
 	}
 }
 
+// The picture's port, which a game writes for most of a frame
+static inline __attribute__((always_inline)) bool outFast(struct Uzebox* u, uint64_t now, uint16_t at, uint8_t v) {
+	if (at != PORTC) {
+		return false;
+	}
+	if (u->s.data[PORTC] != v) {
+		showTo(u, now);
+		u->s.data[PORTC] = v;
+	}
+	return true;
+}
+
 #define AVR_NAME(x) uzeboxCpu##x
+// The kernel's loops look at EECR while they wait
+#define AVR_READ_FAST(at) ((at) == EECR)
+#define AVR_READ_FAST_VALUE(m, c) eepromStatus(&(m)->s.rom, (m)->s.data[EECR], (c)->cycles)
+#define AVR_OUT_FAST(m, c, at, v) outFast(m, (c)->cycles, at, v)
 #define AVR_MACHINE struct Uzebox
 #define AVR_CPU(m) ((m)->s.cpu)
 #define AVR_DATA(m) ((m)->s.data)
 #define AVR_DATA_END UZEBOX_DATA
 #define AVR_FLASH(m) ((m)->flash)
+#define AVR_CODE(m) ((m)->code)
 #define AVR_FLASH_MASK 0xFFFF
 #define AVR_IO_READ(m, at) ioRead(m, at)
 #define AVR_IO_WRITE(m, at, v) ioWrite(m, at, v)
@@ -474,6 +491,7 @@ void uzeboxInit(struct Uzebox* u, const uint8_t* flash) {
 	avrMakeOps();
 	memset(u, 0, sizeof(*u));
 	u->flash = flash;
+	avrDecode(u->code, flash, AVR_FLASH_MASK, 0, 0x8000);
 	memset(u->s.eeprom, 0xFF, sizeof(u->s.eeprom));
 	u->s.noise = 0x2545F491;
 	spiRamReset(&u->s.ram);

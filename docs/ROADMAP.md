@@ -76,14 +76,12 @@ Beside its sibling emulators it still lacks: a release and its workflow, and two
 players on one link (neither console has a common link cable). It has cheats, soft patches, screen colors and the
 left stick as the D-pad as they do.
 
-Speed: a Uzebox game runs at about 430 to 610 frames a second on the fast cores of the RP5, Classic and
-Nova, 2.5 times what it did. The Uzebox's colour clock is a timer that wraps every cycle, and stepping
-through that was two thirds of the time. On an RK3566 six Uzebox
-games ran at 77 to 102 frames a second and four Arduboy games at 149 to 502, so the interpreter
-reaches full speed there without a recompiler. Frames that run-ahead and online play hide aren't drawn,
-which also keeps them out of the Arduboy's automatic blend: two of 104 games had wrong greys with run-ahead
-before. With one frame of run-ahead seven Uzebox games make 50 to 55 frames a second on the RK3566, from 46
-to 52, so it isn't full speed there yet; three Arduboy games make 83 to 349.
+Speed: the game's flash is taken apart into instructions once, when it loads, and the port the Uzebox's
+picture goes out of has a path of its own; on an RK3566 that made seven Uzebox games a third to a half faster. They
+run there at 129 to 157 frames a second and three Arduboy games at 204 to 882, so no recompiler is needed.
+Frames that run-ahead and online play hide aren't drawn, which also keeps them out of the Arduboy's
+automatic blend: two of 104 games had wrong greys with run-ahead before. With one frame of run-ahead, 42 of 43
+Uzebox games make 64 to 88 frames a second there and the slowest 59.9.
 
 ## Decisions
 
@@ -148,8 +146,8 @@ The serial flash, with its data and its save block. The library has games that n
 
 ## 5. Speed
 
-The interpreter measured on an RK3566, the Uzebox first: it runs 28.6 million cycles a second and
-rarely sleeps. A recompiler only if that isn't enough, laid out as arqGBA's.
+Done for the RK3566 with the interpreter alone, run-ahead included (Speed, above). A recompiler only if a
+slower machine needs one, laid out as arqGBA's.
 
 ## Sources
 

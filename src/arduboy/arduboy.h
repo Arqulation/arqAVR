@@ -67,6 +67,7 @@ struct ArduboyState {
 
 struct Arduboy {
 	const uint8_t* flash;
+	struct AvrCode code[0x4000];  // the flash taken apart
 	struct W25qImage fxImage;
 	struct ArduboyState s;
 	int16_t sound[ARDUBOY_SAMPLES];

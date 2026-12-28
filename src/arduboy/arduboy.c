@@ -590,6 +590,7 @@ static void ioBit(struct Arduboy* a, uint16_t at, unsigned bit, bool set) {
 #define AVR_DATA(m) ((m)->s.data)
 #define AVR_DATA_END ARDUBOY_DATA
 #define AVR_FLASH(m) ((m)->flash)
+#define AVR_CODE(m) ((m)->code)
 #define AVR_FLASH_MASK 0x7FFF
 #define AVR_IO_READ(m, at) ioRead(m, at)
 #define AVR_IO_WRITE(m, at, v) ioWrite(m, at, v)
@@ -640,6 +641,7 @@ void arduboyInit(struct Arduboy* a, const uint8_t* flash) {
 	avrMakeOps();
 	memset(a, 0, sizeof(*a));
 	a->flash = flash;
+	avrDecode(a->code, flash, AVR_FLASH_MASK, 0, 0x4000);
 	memset(a->s.eeprom, 0xFF, sizeof(a->s.eeprom));
 	a->s.noise = 0x2545F491;
 	ssdReset(&a->s.display);

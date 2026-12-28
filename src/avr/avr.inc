@@ -10,9 +10,14 @@
 //   AVR_DATA(m)            its data space as an array: registers, I/O (what of it is plain memory), RAM
 //   AVR_DATA_END           the address after the RAM's last
 //   AVR_FLASH(m)           its flash as bytes, low byte first
+//   AVR_CODE(m)            the same taken apart by avrDecode
 //   AVR_FLASH_MASK         the flash's size less one, in bytes
 //   AVR_IO_READ(m, a)      I/O at data address a (0x20 to 0xFF), except SP and SREG, which are here
 //   AVR_IO_WRITE(m, a, v)
+//   AVR_OUT_FAST(m, c, a, v)  if defined: an OUT that needs of the CPU no more than c's cycles, done here and
+//                          true, or false for AVR_IO_WRITE to do it
+//   AVR_READ_FAST(a)       if defined: whether a is the I/O register a game reads most, whose reading changes nothing,
+//   AVR_READ_FAST_VALUE(m, c)  and what it reads, by c's cycles
 //   AVR_IO_BIT(m, a, b, s) SBI and CBI: the bits b (one of them) of a set or cleared
 //   AVR_TAKEN(m, vector)   an interrupt was taken: its flag is cleared if the hardware does that
 //   AVR_SLEEP(m)           SLEEP: whether it sleeps (SMCR's SE)
@@ -33,11 +38,6 @@
 #define AVR_INLINE static inline __attribute__((always_inline))
 #endif
 
-AVR_INLINE uint16_t AVR_NAME(Fetch)(AVR_MACHINE* m, uint16_t pc) {
-	const uint8_t* const p = AVR_FLASH(m) + (((uint32_t) pc << 1) & AVR_FLASH_MASK);
-	return (uint16_t) (p[0] | p[1] << 8);
-}
-
 AVR_INLINE uint8_t AVR_NAME(Read)(AVR_MACHINE* m, struct Avr* c, uint16_t a) {
 	if (a >= 0x100 || a < 0x20) {
 		return a < AVR_DATA_END ? AVR_DATA(m)[a] : 0;
@@ -50,6 +50,11 @@ AVR_INLINE uint8_t AVR_NAME(Read)(AVR_MACHINE* m, struct Avr* c, uint16_t a) {
 	case 0x5F:
 		return c->sreg;
 	default: {
+#ifdef AVR_READ_FAST
+		if (AVR_READ_FAST(a)) {
+			return AVR_READ_FAST_VALUE(m, c);
+		}
+#endif
 		AVR_CPU(m) = *c;
 		uint8_t const v = AVR_IO_READ(m, a);
 		*c = AVR_CPU(m);
@@ -176,136 +181,132 @@ AVR_INLINE uint8_t AVR_NAME(LoadFlash)(AVR_MACHINE* m, struct Avr* c, uint16_t z
 }
 
 // CPSE, SBRC, SBRS, SBIC and SBIS: a cycle, and one for each word skipped
-AVR_INLINE void AVR_NAME(Skip)(AVR_MACHINE* m, struct Avr* c, bool skip) {
-	unsigned const words = !skip ? 0 : avrIsLong(AVR_NAME(Fetch)(m, c->pc)) ? 2 : 1;
+AVR_INLINE void AVR_NAME(Skip)(struct Avr* c, const struct AvrCode* i, bool skip) {
+	unsigned const words = skip ? i->skip : 0;
 	c->pc = (uint16_t) (c->pc + words);
 	c->cycles += 1 + words;
 }
 
+AVR_INLINE void AVR_NAME(Branch)(struct Avr* c, const struct AvrCode* i, bool taken) {
+	c->pc = (uint16_t) (c->pc + (taken ? i->w : 0));
+	c->cycles += 1 + taken;
+}
+
+AVR_INLINE void AVR_NAME(AddWord)(AVR_MACHINE* m, struct Avr* c, const struct AvrCode* i, bool up) {
+	uint16_t const was = AVR_NAME(Pair)(m, i->a), out = (uint16_t) (up ? was + i->b : was - i->b);
+	// The top bit rose or fell: V for the way it can't, C for the way it carries
+	unsigned const rose = (unsigned) (~was & out) >> 15 & 1, fell = (unsigned) (was & ~out) >> 15 & 1;
+	unsigned const v = up ? rose : fell, n = out >> 15;
+	c->sreg = (uint8_t) ((c->sreg & (AVR_I | AVR_T | AVR_H)) | (up ? fell : rose) | (out == 0) << 1 | n << 2 | v << 3 | (n ^ v) << 4);
+	AVR_NAME(SetPair)(m, i->a, out);
+	c->cycles += 2;
+}
+
 AVR_INLINE void AVR_NAME(Step)(AVR_MACHINE* m, struct Avr* c) {
 	uint8_t* const r = AVR_DATA(m);
-	uint16_t const op = AVR_NAME(Fetch)(m, c->pc++);
-	unsigned const d = op >> 4 & 31, s = (op & 15) | (op >> 5 & 16);     // Rd and Rr
-	unsigned const dh = (op >> 4 & 15) | 16;                             // Rd of r16 to r31
-	uint8_t const k = (uint8_t) ((op & 15) | (op >> 4 & 0xF0));          // K of 8 bits
-	unsigned const q = (op & 7) | (op >> 7 & 0x18) | (op >> 8 & 0x20);   // a displacement
-	unsigned const bit = 1u << (op & 7);
+	const struct AvrCode* const i = &AVR_CODE(m)[c->pc++ & (AVR_FLASH_MASK >> 1)];
 	enum { X = 26, Y = 28, Z = 30 };
-	switch ((enum AvrOp) avrOps[op]) {
-	case AVR_ADD: r[d] = AVR_NAME(Add)(c, r[d], r[s], 0); c->cycles++; break;
-	case AVR_ADC: r[d] = AVR_NAME(Add)(c, r[d], r[s], c->sreg & AVR_C); c->cycles++; break;
-	case AVR_SUB: r[d] = AVR_NAME(Sub)(c, r[d], r[s], 0); c->cycles++; break;
-	case AVR_SUBI: r[dh] = AVR_NAME(Sub)(c, r[dh], k, 0); c->cycles++; break;
-	case AVR_SBC: r[d] = AVR_NAME(SubCarry)(c, r[d], r[s]); c->cycles++; break;
-	case AVR_SBCI: r[dh] = AVR_NAME(SubCarry)(c, r[dh], k); c->cycles++; break;
-	case AVR_CP: AVR_NAME(Sub)(c, r[d], r[s], 0); c->cycles++; break;
-	case AVR_CPI: AVR_NAME(Sub)(c, r[dh], k, 0); c->cycles++; break;
-	case AVR_CPC: AVR_NAME(SubCarry)(c, r[d], r[s]); c->cycles++; break;
-	case AVR_AND: r[d] = AVR_NAME(Logic)(c, r[d] & r[s]); c->cycles++; break;
-	case AVR_ANDI: r[dh] = AVR_NAME(Logic)(c, r[dh] & k); c->cycles++; break;
-	case AVR_OR: r[d] = AVR_NAME(Logic)(c, r[d] | r[s]); c->cycles++; break;
-	case AVR_ORI: r[dh] = AVR_NAME(Logic)(c, r[dh] | k); c->cycles++; break;
-	case AVR_EOR: r[d] = AVR_NAME(Logic)(c, r[d] ^ r[s]); c->cycles++; break;
-	case AVR_COM: r[d] = AVR_NAME(Logic)(c, (uint8_t) ~r[d]); c->sreg |= AVR_C; c->cycles++; break;
-	case AVR_NEG: r[d] = AVR_NAME(Sub)(c, 0, r[d], 0); c->cycles++; break;
-	case AVR_INC:
-	case AVR_DEC: {
-		bool const up = avrOps[op] == AVR_INC;
-		r[d] = (uint8_t) (up ? r[d] + 1 : r[d] - 1);
-		c->sreg = (uint8_t) ((c->sreg & (AVR_I | AVR_T | AVR_H | AVR_C)) | AVR_NAME(Nzs)(r[d], r[d] == (up ? 0x80 : 0x7F)));
-		c->cycles++;
-		break;
-	}
-	case AVR_LSR: r[d] = AVR_NAME(Shift)(c, r[d], 0); c->cycles++; break;
-	case AVR_ROR: r[d] = AVR_NAME(Shift)(c, r[d], (c->sreg & AVR_C) << 7); c->cycles++; break;
-	case AVR_ASR: r[d] = AVR_NAME(Shift)(c, r[d], r[d] & 0x80); c->cycles++; break;
-	case AVR_SWAP: r[d] = (uint8_t) (r[d] << 4 | r[d] >> 4); c->cycles++; break;
-	case AVR_ADIW:
-	case AVR_SBIW: {
-		bool const up = avrOps[op] == AVR_ADIW;
-		unsigned const pair = 24 + (op >> 3 & 6), by = (op & 15) | (op >> 2 & 0x30);
-		uint16_t const was = AVR_NAME(Pair)(m, pair), out = (uint16_t) (up ? was + by : was - by);
-		// The top bit rose or fell: V for the way it can't, C for the way it carries
-		unsigned const rose = (unsigned) (~was & out) >> 15 & 1, fell = (unsigned) (was & ~out) >> 15 & 1;
-		unsigned const v = up ? rose : fell, n = out >> 15;
-		c->sreg = (uint8_t) ((c->sreg & (AVR_I | AVR_T | AVR_H)) | (up ? fell : rose) | (out == 0) << 1 | n << 2 | v << 3 | (n ^ v) << 4);
-		AVR_NAME(SetPair)(m, pair, out);
-		c->cycles += 2;
-		break;
-	}
-	case AVR_MUL: AVR_NAME(Product)(m, c, (uint16_t) (r[d] * r[s]), 0); break;
-	case AVR_MULS: AVR_NAME(Product)(m, c, (uint16_t) ((int8_t) r[dh] * (int8_t) r[16 | (op & 15)]), 0); break;
-	case AVR_MULSU: AVR_NAME(Product)(m, c, (uint16_t) ((int8_t) r[16 | (d & 7)] * r[16 | (op & 7)]), 0); break;
-	case AVR_FMUL: AVR_NAME(Product)(m, c, (uint16_t) (r[16 | (d & 7)] * r[16 | (op & 7)]), 1); break;
-	case AVR_FMULS: AVR_NAME(Product)(m, c, (uint16_t) ((int8_t) r[16 | (d & 7)] * (int8_t) r[16 | (op & 7)]), 1); break;
-	case AVR_FMULSU: AVR_NAME(Product)(m, c, (uint16_t) ((int8_t) r[16 | (d & 7)] * r[16 | (op & 7)]), 1); break;
+	switch ((enum AvrOp) i->op) {
+	case AVR_ADD: r[i->a] = AVR_NAME(Add)(c, r[i->a], r[i->b], 0); c->cycles++; break;
+	case AVR_ADC: r[i->a] = AVR_NAME(Add)(c, r[i->a], r[i->b], c->sreg & AVR_C); c->cycles++; break;
+	case AVR_SUB: r[i->a] = AVR_NAME(Sub)(c, r[i->a], r[i->b], 0); c->cycles++; break;
+	case AVR_SUBI: r[i->a] = AVR_NAME(Sub)(c, r[i->a], i->b, 0); c->cycles++; break;
+	case AVR_SBC: r[i->a] = AVR_NAME(SubCarry)(c, r[i->a], r[i->b]); c->cycles++; break;
+	case AVR_SBCI: r[i->a] = AVR_NAME(SubCarry)(c, r[i->a], i->b); c->cycles++; break;
+	case AVR_CP: AVR_NAME(Sub)(c, r[i->a], r[i->b], 0); c->cycles++; break;
+	case AVR_CPI: AVR_NAME(Sub)(c, r[i->a], i->b, 0); c->cycles++; break;
+	case AVR_CPC: AVR_NAME(SubCarry)(c, r[i->a], r[i->b]); c->cycles++; break;
+	case AVR_AND: r[i->a] = AVR_NAME(Logic)(c, r[i->a] & r[i->b]); c->cycles++; break;
+	case AVR_ANDI: r[i->a] = AVR_NAME(Logic)(c, r[i->a] & i->b); c->cycles++; break;
+	case AVR_OR: r[i->a] = AVR_NAME(Logic)(c, r[i->a] | r[i->b]); c->cycles++; break;
+	case AVR_ORI: r[i->a] = AVR_NAME(Logic)(c, r[i->a] | i->b); c->cycles++; break;
+	case AVR_EOR: r[i->a] = AVR_NAME(Logic)(c, r[i->a] ^ r[i->b]); c->cycles++; break;
+	case AVR_COM: r[i->a] = AVR_NAME(Logic)(c, (uint8_t) ~r[i->a]); c->sreg |= AVR_C; c->cycles++; break;
+	case AVR_NEG: r[i->a] = AVR_NAME(Sub)(c, 0, r[i->a], 0); c->cycles++; break;
+	case AVR_INC: r[i->a] = AVR_NAME(Logic)(c, (uint8_t) (r[i->a] + 1)); c->sreg ^= r[i->a] == 0x80 ? AVR_V | AVR_S : 0; c->cycles++; break;
+	case AVR_DEC: r[i->a] = AVR_NAME(Logic)(c, (uint8_t) (r[i->a] - 1)); c->sreg ^= r[i->a] == 0x7F ? AVR_V | AVR_S : 0; c->cycles++; break;
+	case AVR_LSR: r[i->a] = AVR_NAME(Shift)(c, r[i->a], 0); c->cycles++; break;
+	case AVR_ROR: r[i->a] = AVR_NAME(Shift)(c, r[i->a], (c->sreg & AVR_C) << 7); c->cycles++; break;
+	case AVR_ASR: r[i->a] = AVR_NAME(Shift)(c, r[i->a], r[i->a] & 0x80); c->cycles++; break;
+	case AVR_SWAP: r[i->a] = (uint8_t) (r[i->a] << 4 | r[i->a] >> 4); c->cycles++; break;
+	case AVR_ADIW: AVR_NAME(AddWord)(m, c, i, true); break;
+	case AVR_SBIW: AVR_NAME(AddWord)(m, c, i, false); break;
+	case AVR_MUL: AVR_NAME(Product)(m, c, (uint16_t) (r[i->a] * r[i->b]), 0); break;
+	case AVR_MULS: AVR_NAME(Product)(m, c, (uint16_t) ((int8_t) r[i->a] * (int8_t) r[i->b]), 0); break;
+	case AVR_MULSU: AVR_NAME(Product)(m, c, (uint16_t) ((int8_t) r[i->a] * r[i->b]), 0); break;
+	case AVR_FMUL: AVR_NAME(Product)(m, c, (uint16_t) (r[i->a] * r[i->b]), 1); break;
+	case AVR_FMULS: AVR_NAME(Product)(m, c, (uint16_t) ((int8_t) r[i->a] * (int8_t) r[i->b]), 1); break;
+	case AVR_FMULSU: AVR_NAME(Product)(m, c, (uint16_t) ((int8_t) r[i->a] * r[i->b]), 1); break;
 
-	case AVR_MOV: r[d] = r[s]; c->cycles++; break;
-	case AVR_MOVW: AVR_NAME(SetPair)(m, op >> 3 & 30, AVR_NAME(Pair)(m, (op & 15) << 1)); c->cycles++; break;
-	case AVR_LDI: r[dh] = k; c->cycles++; break;
-	case AVR_LDS: r[d] = AVR_NAME(Load)(m, c, AVR_NAME(Fetch)(m, c->pc++)); break;
-	case AVR_STS: AVR_NAME(Store)(m, c, AVR_NAME(Fetch)(m, c->pc++), r[d]); break;
+	case AVR_MOV: r[i->a] = r[i->b]; c->cycles++; break;
+	case AVR_MOVW: AVR_NAME(SetPair)(m, i->a, AVR_NAME(Pair)(m, i->b)); c->cycles++; break;
+	case AVR_LDI: r[i->a] = i->b; c->cycles++; break;
+	case AVR_LDS: r[i->a] = (c->pc++, AVR_NAME(Load)(m, c, i->w)); break;
+	case AVR_STS: c->pc++; AVR_NAME(Store)(m, c, i->w, r[i->a]); break;
 #define AVR_POINTER(name, pair) \
-	case AVR_LD##name##I: { uint16_t const a = AVR_NAME(Pair)(m, pair); AVR_NAME(SetPair)(m, pair, (uint16_t) (a + 1)); r[d] = AVR_NAME(Load)(m, c, a); break; } \
-	case AVR_LD##name##D: { uint16_t const a = (uint16_t) (AVR_NAME(Pair)(m, pair) - 1); AVR_NAME(SetPair)(m, pair, a); r[d] = AVR_NAME(Load)(m, c, a); break; } \
-	case AVR_ST##name##I: { uint16_t const a = AVR_NAME(Pair)(m, pair); uint8_t const v = r[d]; AVR_NAME(SetPair)(m, pair, (uint16_t) (a + 1)); AVR_NAME(Store)(m, c, a, v); break; } \
-	case AVR_ST##name##D: { uint16_t const a = (uint16_t) (AVR_NAME(Pair)(m, pair) - 1); uint8_t const v = r[d]; AVR_NAME(SetPair)(m, pair, a); AVR_NAME(Store)(m, c, a, v); break; }
+	case AVR_LD##name##I: { uint16_t const a = AVR_NAME(Pair)(m, pair); AVR_NAME(SetPair)(m, pair, (uint16_t) (a + 1)); r[i->a] = AVR_NAME(Load)(m, c, a); break; } \
+	case AVR_LD##name##D: { uint16_t const a = (uint16_t) (AVR_NAME(Pair)(m, pair) - 1); AVR_NAME(SetPair)(m, pair, a); r[i->a] = AVR_NAME(Load)(m, c, a); break; } \
+	case AVR_ST##name##I: { uint16_t const a = AVR_NAME(Pair)(m, pair); uint8_t const v = r[i->a]; AVR_NAME(SetPair)(m, pair, (uint16_t) (a + 1)); AVR_NAME(Store)(m, c, a, v); break; } \
+	case AVR_ST##name##D: { uint16_t const a = (uint16_t) (AVR_NAME(Pair)(m, pair) - 1); uint8_t const v = r[i->a]; AVR_NAME(SetPair)(m, pair, a); AVR_NAME(Store)(m, c, a, v); break; }
 	AVR_POINTER(X, X)
 	AVR_POINTER(Y, Y)
 	AVR_POINTER(Z, Z)
 #undef AVR_POINTER
-	case AVR_LDX: r[d] = AVR_NAME(Load)(m, c, AVR_NAME(Pair)(m, X)); break;
-	case AVR_STX: AVR_NAME(Store)(m, c, AVR_NAME(Pair)(m, X), r[d]); break;
-	case AVR_LDDY: r[d] = AVR_NAME(Load)(m, c, (uint16_t) (AVR_NAME(Pair)(m, Y) + q)); break;
-	case AVR_LDDZ: r[d] = AVR_NAME(Load)(m, c, (uint16_t) (AVR_NAME(Pair)(m, Z) + q)); break;
-	case AVR_STDY: AVR_NAME(Store)(m, c, (uint16_t) (AVR_NAME(Pair)(m, Y) + q), r[d]); break;
-	case AVR_STDZ: AVR_NAME(Store)(m, c, (uint16_t) (AVR_NAME(Pair)(m, Z) + q), r[d]); break;
-	case AVR_PUSH: AVR_NAME(Store)(m, c, c->sp--, r[d]); break;
-	case AVR_POP: r[d] = AVR_NAME(Load)(m, c, ++c->sp); break;
+	case AVR_LDX: r[i->a] = AVR_NAME(Load)(m, c, AVR_NAME(Pair)(m, X)); break;
+	case AVR_STX: AVR_NAME(Store)(m, c, AVR_NAME(Pair)(m, X), r[i->a]); break;
+	case AVR_LDDY: r[i->a] = AVR_NAME(Load)(m, c, (uint16_t) (AVR_NAME(Pair)(m, Y) + i->b)); break;
+	case AVR_LDDZ: r[i->a] = AVR_NAME(Load)(m, c, (uint16_t) (AVR_NAME(Pair)(m, Z) + i->b)); break;
+	case AVR_STDY: AVR_NAME(Store)(m, c, (uint16_t) (AVR_NAME(Pair)(m, Y) + i->b), r[i->a]); break;
+	case AVR_STDZ: AVR_NAME(Store)(m, c, (uint16_t) (AVR_NAME(Pair)(m, Z) + i->b), r[i->a]); break;
+	case AVR_PUSH: AVR_NAME(Store)(m, c, c->sp--, r[i->a]); break;
+	case AVR_POP: r[i->a] = AVR_NAME(Load)(m, c, ++c->sp); break;
 	// The chips have no flash past 64K, so ELPM is LPM
 	case AVR_LPM:
 	case AVR_ELPM: r[0] = AVR_NAME(LoadFlash)(m, c, AVR_NAME(Pair)(m, Z)); break;
 	case AVR_LPMZ:
-	case AVR_ELPMZ: r[d] = AVR_NAME(LoadFlash)(m, c, AVR_NAME(Pair)(m, Z)); break;
+	case AVR_ELPMZ: r[i->a] = AVR_NAME(LoadFlash)(m, c, AVR_NAME(Pair)(m, Z)); break;
 	case AVR_LPMZI:
 	case AVR_ELPMZI: {
 		uint16_t const a = AVR_NAME(Pair)(m, Z);
 		AVR_NAME(SetPair)(m, Z, (uint16_t) (a + 1));
-		r[d] = AVR_NAME(LoadFlash)(m, c, a);
+		r[i->a] = AVR_NAME(LoadFlash)(m, c, a);
 		break;
 	}
-	case AVR_IN: r[d] = AVR_NAME(Read)(m, c, (uint16_t) (0x20 + ((op & 15) | (op >> 5 & 0x30)))); c->cycles++; break;
-	case AVR_OUT: AVR_NAME(Write)(m, c, (uint16_t) (0x20 + ((op & 15) | (op >> 5 & 0x30))), r[d]); c->cycles++; break;
-	case AVR_SBI: c->cycles++; AVR_CPU(m) = *c; AVR_IO_BIT(m, (uint16_t) (0x20 + (op >> 3 & 31)), bit, true); *c = AVR_CPU(m); c->cycles++; break;
-	case AVR_CBI: c->cycles++; AVR_CPU(m) = *c; AVR_IO_BIT(m, (uint16_t) (0x20 + (op >> 3 & 31)), bit, false); *c = AVR_CPU(m); c->cycles++; break;
-	case AVR_BST: c->sreg = (uint8_t) ((c->sreg & ~AVR_T) | (r[d] & bit ? AVR_T : 0)); c->cycles++; break;
-	case AVR_BLD: r[d] = (uint8_t) ((r[d] & ~bit) | (c->sreg & AVR_T ? bit : 0)); c->cycles++; break;
-	case AVR_BSET: AVR_NAME(SetSreg)(c, (uint8_t) (c->sreg | 1 << (d & 7))); c->cycles++; break;
-	case AVR_BCLR: c->sreg &= (uint8_t) ~(1 << (d & 7)); c->cycles++; break;
+	case AVR_IN: r[i->a] = AVR_NAME(Read)(m, c, i->b); c->cycles++; break;
+	case AVR_OUT:
+#ifdef AVR_OUT_FAST
+		if (AVR_OUT_FAST(m, c, i->b, r[i->a])) {
+			c->cycles++;
+			break;
+		}
+#endif
+		AVR_NAME(Write)(m, c, i->b, r[i->a]);
+		c->cycles++;
+		break;
+	case AVR_SBI: c->cycles++; AVR_CPU(m) = *c; AVR_IO_BIT(m, i->a, i->b, true); *c = AVR_CPU(m); c->cycles++; break;
+	case AVR_CBI: c->cycles++; AVR_CPU(m) = *c; AVR_IO_BIT(m, i->a, i->b, false); *c = AVR_CPU(m); c->cycles++; break;
+	case AVR_BST: c->sreg = (uint8_t) ((c->sreg & ~AVR_T) | (r[i->a] & i->b ? AVR_T : 0)); c->cycles++; break;
+	case AVR_BLD: r[i->a] = (uint8_t) ((r[i->a] & ~i->b) | (c->sreg & AVR_T ? i->b : 0)); c->cycles++; break;
+	case AVR_BSET: AVR_NAME(SetSreg)(c, (uint8_t) (c->sreg | i->a)); c->cycles++; break;
+	case AVR_BCLR: c->sreg &= (uint8_t) ~(i->a); c->cycles++; break;
 
-	case AVR_RJMP: c->pc = (uint16_t) (c->pc + ((op & 0x7FF) - (op & 0x800))); c->cycles += 2; break;
-	case AVR_JMP: c->pc = AVR_NAME(Fetch)(m, c->pc); c->cycles += 3; break;
+	case AVR_RJMP: c->pc = (uint16_t) (c->pc + i->w); c->cycles += 2; break;
+	case AVR_JMP: c->pc = i->w; c->cycles += 3; break;
 	case AVR_EIJMP:
 	case AVR_IJMP: c->pc = AVR_NAME(Pair)(m, Z); c->cycles += 2; break;
-	case AVR_RCALL: AVR_NAME(PushPc)(m, c, c->pc); c->pc = (uint16_t) (c->pc + ((op & 0x7FF) - (op & 0x800))); c->cycles += 3 + AVR_PC_EXTRA; break;
-	case AVR_CALL: AVR_NAME(PushPc)(m, c, (uint16_t) (c->pc + 1)); c->pc = AVR_NAME(Fetch)(m, c->pc); c->cycles += 4 + AVR_PC_EXTRA; break;
+	case AVR_RCALL: AVR_NAME(PushPc)(m, c, c->pc); c->pc = (uint16_t) (c->pc + i->w); c->cycles += 3 + AVR_PC_EXTRA; break;
+	case AVR_CALL: AVR_NAME(PushPc)(m, c, (uint16_t) (c->pc + 1)); c->pc = i->w; c->cycles += 4 + AVR_PC_EXTRA; break;
 	case AVR_EICALL:
 	case AVR_ICALL: AVR_NAME(PushPc)(m, c, c->pc); c->pc = AVR_NAME(Pair)(m, Z); c->cycles += 3 + AVR_PC_EXTRA; break;
 	case AVR_RET: c->pc = AVR_NAME(PopPc)(m, c); c->cycles += 4 + AVR_PC_EXTRA; break;
 	case AVR_RETI: c->pc = AVR_NAME(PopPc)(m, c); c->sreg |= AVR_I; c->hold = true; c->cycles += 4 + AVR_PC_EXTRA; break;
-	case AVR_BRBS:
-	case AVR_BRBC:
-		c->cycles++;
-		if (((c->sreg & bit) != 0) == (avrOps[op] == AVR_BRBS)) {
-			c->pc = (uint16_t) (c->pc + ((op >> 3 & 0x3F) - (op >> 3 & 0x40)));
-			c->cycles++;
-		}
-		break;
-	case AVR_CPSE: AVR_NAME(Skip)(m, c, r[d] == r[s]); break;
-	case AVR_SBRC: AVR_NAME(Skip)(m, c, !(r[d] & bit)); break;
-	case AVR_SBRS: AVR_NAME(Skip)(m, c, r[d] & bit); break;
-	case AVR_SBIC: AVR_NAME(Skip)(m, c, !(AVR_NAME(Read)(m, c, (uint16_t) (0x20 + (op >> 3 & 31))) & bit)); break;
-	case AVR_SBIS: AVR_NAME(Skip)(m, c, AVR_NAME(Read)(m, c, (uint16_t) (0x20 + (op >> 3 & 31))) & bit); break;
+	case AVR_BRBS: AVR_NAME(Branch)(c, i, c->sreg & i->a); break;
+	case AVR_BRBC: AVR_NAME(Branch)(c, i, !(c->sreg & i->a)); break;
+	case AVR_CPSE: AVR_NAME(Skip)(c, i, r[i->a] == r[i->b]); break;
+	case AVR_SBRC: AVR_NAME(Skip)(c, i, !(r[i->a] & i->b)); break;
+	case AVR_SBRS: AVR_NAME(Skip)(c, i, r[i->a] & i->b); break;
+	case AVR_SBIC: AVR_NAME(Skip)(c, i, !(AVR_NAME(Read)(m, c, i->a) & i->b)); break;
+	case AVR_SBIS: AVR_NAME(Skip)(c, i, AVR_NAME(Read)(m, c, i->a) & i->b); break;
 
 	case AVR_SLEEP: c->asleep = AVR_SLEEP(m); c->cycles++; break;
 	case AVR_WDR: AVR_CPU(m) = *c; AVR_WDR(m); *c = AVR_CPU(m); c->cycles++; break;
@@ -324,6 +325,11 @@ static void AVR_NAME(Run)(AVR_MACHINE* m) {
 	struct Avr local = AVR_CPU(m);
 	struct Avr* const c = &local;
 	while (c->cycles < c->until) {
+		if (__builtin_expect(!(c->irq | c->asleep), 1)) {
+			c->hold = false;
+			AVR_NAME(Step)(m, c);
+			continue;
+		}
 		if (c->irq && !c->hold && (c->sreg & AVR_I)) {
 			unsigned const vector = (unsigned) __builtin_ctzll(c->irq);
 			c->cycles += (c->asleep ? 4 : 0) + 4 + AVR_PC_EXTRA;

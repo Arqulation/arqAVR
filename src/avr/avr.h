@@ -69,6 +69,24 @@ enum AvrOp {
 extern uint8_t avrOps[0x10000];
 void avrMakeOps(void);
 
+// A word of flash taken apart, as the instruction that starts there: picking the fields out of an opcode as it
+// runs took longer than most instructions. Which fields an instruction has is in avrDecode.
+struct AvrCode {
+	uint8_t op;  // enum AvrOp
+	uint8_t a;   // Rd, a pair's low register, an I/O register's data address, or the bits of SREG
+	union {
+		struct {
+			uint8_t b;     // Rr, a constant, a displacement, an I/O register's data address, or a bit's mask
+			uint8_t skip;  // the words a skip passes over
+		};
+		uint16_t w;        // an address, or how far a jump goes from the word after it
+	};
+};
+
+// Takes the flash apart, count words from first, once avrMakeOps has run. mask is the flash's size less one, in
+// bytes. A change to a word also changes what the one before it is.
+void avrDecode(struct AvrCode* code, const uint8_t* flash, uint32_t mask, uint32_t first, uint32_t count);
+
 // Whether the instruction is two words long
 static inline bool avrIsLong(uint16_t op) {
 	return (op & 0xFC0F) == 0x9000 || (op & 0xFE0C) == 0x940C;

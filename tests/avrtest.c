@@ -16,6 +16,7 @@ struct Bare {
 	struct Avr cpu;
 	uint8_t data[0x500];
 	uint8_t flash[0x10000];
+	struct AvrCode code[0x8000];
 	uint64_t readAt, writeAt;
 	unsigned writes;
 };
@@ -37,6 +38,7 @@ static void ioWrite(struct Bare* m, uint16_t a, uint8_t v) {
 #define AVR_DATA(m) ((m)->data)
 #define AVR_DATA_END 0x500
 #define AVR_FLASH(m) ((m)->flash)
+#define AVR_CODE(m) ((m)->code)
 #define AVR_FLASH_MASK 0xFFFF
 #define AVR_IO_READ(m, a) ioRead(m, a)
 #define AVR_IO_WRITE(m, a, v) ioWrite(m, a, v)
@@ -67,6 +69,7 @@ static void check(bool ok, const char* what, unsigned x, unsigned y) {
 static void put(unsigned word, unsigned op) {
 	b.flash[word * 2] = (uint8_t) op;
 	b.flash[word * 2 + 1] = (uint8_t) (op >> 8);
+	avrDecode(b.code, b.flash, AVR_FLASH_MASK, word - 1, 2);
 }
 
 // Runs one instruction at word 0x100, and gives its cycles
@@ -375,6 +378,7 @@ static void flow(void) {
 
 static void interrupts(void) {
 	memset(b.flash, 0, sizeof(b.flash));
+	avrDecode(b.code, b.flash, AVR_FLASH_MASK, 0, 0x8000);
 	put(0x100, 0x9478);  // SEI, then NOPs
 	put(2 * 5, 0x9518);  // vector 5: RETI
 	b.cpu = (struct Avr) { .pc = 0x100, .sp = 0x4FF, .irq = 1ull << 9 | 1ull << 5, .until = 2 };

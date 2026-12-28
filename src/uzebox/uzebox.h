@@ -64,6 +64,7 @@ struct UzeboxState {
 
 struct Uzebox {
 	const uint8_t* flash;
+	struct AvrCode code[0x8000];  // the flash taken apart
 	struct SdImage cardImage;
 	struct UzeboxState s;
 	uint8_t picture[UZEBOX_HEIGHT][UZEBOX_WIDTH];  // as the port has it: blue 2 bits, green 3, red 3
