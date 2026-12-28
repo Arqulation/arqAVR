@@ -77,7 +77,7 @@ players on one link (neither console has a common link cable). It has cheats, so
 left stick as the D-pad as they do.
 
 Speed: the game's flash is taken apart into instructions once, when it loads, and the port the Uzebox's
-picture goes out of has a path of its own; on an RK3566 that made seven Uzebox games a third to a half faster. They
+picture goes out of has a path of its own; on an RK3566 that made seven Uzebox games 43 to 55% faster. They
 run there at 129 to 157 frames a second and three Arduboy games at 204 to 882, so no recompiler is needed.
 Frames that run-ahead and online play hide aren't drawn, which also keeps them out of the Arduboy's
 automatic blend: two of 104 games had wrong greys with run-ahead before. With one frame of run-ahead, 42 of 43
