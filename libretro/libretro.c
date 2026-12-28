@@ -4,6 +4,7 @@
 #include "libretro.h"
 #include "files.h"
 #include "options.h"
+#include "stickdpad.h"
 #include "cart/cart.h"
 #include "arduboy/arduboy.h"
 #include "uzebox/uzebox.h"
@@ -48,6 +49,11 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		{ { "auto", "Auto" }, { "disabled", "Off" }, { "2", "2 Refreshes" }, { "3", "3 Refreshes" }, { "4", "4 Refreshes" },
 			{ "6", "6 Refreshes" }, { "8", "8 Refreshes" }, { NULL, NULL } },
 		"auto" },
+	{ "arq_avr_arduboy_color", "Arduboy Screen Color", NULL,
+		"The color the Arduboy's display lights up in. The console's own is white.",
+		NULL, "video",
+		{ { "white", "White" }, { "blue", "Blue" }, { "yellow", "Yellow" }, { "green", "Green" }, { "amber", "Amber" }, { NULL, NULL } },
+		"white" },
 	{ "arq_avr_arduboy_light", "Arduboy RGB Light", NULL,
 		"Some Arduboy games flash the light beside its display. Edge: the picture's edge glows in the light's "
 		"colour while it is on. Corner: a small light in the top right corner. Both cover a few dots of the picture.",
@@ -60,11 +66,17 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "video",
 		{ { "console", "Console" }, { "full_blue", "Full Blue" }, { NULL, NULL } },
 		"console" },
+	{ "arq_avr_left_stick_dpad", "Left Stick as D-Pad", NULL,
+		"The left stick presses the D-pad too. Off: the game ignores the left stick.",
+		NULL, "input",
+		{ { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } },
+		"enabled" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 
 static struct retro_core_option_v2_category categories[] = {
-	{ "video", "Video", "The Arduboy's display and light, and the Uzebox's colours." },
+	{ "video", "Video", "The Arduboy's display and light, and the Uzebox's colors." },
+	{ "input", "Input", "How your controller works the console's." },
 	{ NULL, NULL, NULL },
 };
 
@@ -174,8 +186,17 @@ void retro_reset(void) {
 	}
 }
 
-static bool down(unsigned port, unsigned id) {
-	return input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id) != 0;
+// The pad's buttons, a bit for each at its libretro number, the left stick with the D-pad unless it is off
+static unsigned padHeld(unsigned port) {
+	static const struct OptionChoice sticks[] = { { "enabled", 1 }, { "disabled", 0 } };
+	unsigned held = 0;
+	for (unsigned id = RETRO_DEVICE_ID_JOYPAD_B; id <= RETRO_DEVICE_ID_JOYPAD_R; id++) {
+		held |= (input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id) != 0) << id;
+	}
+	if (optionChoice(environ_cb, "arq_avr_left_stick_dpad", sticks, sizeof(sticks) / sizeof(*sticks), 1)) {
+		held |= stickDpadHeld(input_state_cb, port);
+	}
+	return held;
 }
 
 // The light over the picture: along its edge, fading over two dots, or a disc in its corner
@@ -223,9 +244,14 @@ static void drawArduboy(void) {
 	unsigned const blend = chosen < 0 ? ssdAutoBlend(&arduboy.s.display, &score) : (unsigned) chosen;
 	static uint8_t picture[ARDUBOY_HEIGHT][ARDUBOY_WIDTH];
 	ssdPicture(&arduboy.s.display, blend, picture);
+	static const struct OptionChoice colors[] = {
+		{ "white", 0xFFFFFF }, { "blue", 0x5CB8FF }, { "yellow", 0xFFE24A }, { "green", 0x6CFF7A }, { "amber", 0xFFB02E },
+	};
+	uint32_t const color = (uint32_t) optionChoice(environ_cb, "arq_avr_arduboy_color", colors, sizeof(colors) / sizeof(*colors), 0xFFFFFF);
 	const uint8_t* const in = &picture[0][0];
 	for (unsigned i = 0; i < ARDUBOY_WIDTH * ARDUBOY_HEIGHT; i++) {
-		video[i] = in[i] * 0x010101u;
+		uint32_t const v = in[i];
+		video[i] = v * (color >> 16) / 255 << 16 | v * (color >> 8 & 255) / 255 << 8 | v * (color & 255) / 255;
 	}
 	drawLight();
 	video_cb(video, ARDUBOY_WIDTH, ARDUBOY_HEIGHT, ARDUBOY_WIDTH * sizeof(*video));
@@ -254,16 +280,51 @@ static void playMono(const int16_t* in, size_t count) {
 	audio_batch_cb(out, count);
 }
 
+// Cheats: what each puts in memory, every frame. The addresses are those achievements use: the Arduboy's RAM from
+// 100h, the Uzebox's from 0. The value has 2, 4 or 8 digits, its lowest byte first in memory.
+
+struct Cheat {
+	uint32_t at, value;
+	uint8_t bytes;
+};
+static struct Cheat cheats[256];
+static unsigned cheatCount;
+
+static void addCheats(const char* code) {
+	uint32_t const least = isUzebox() ? 0 : 0x100, end = isUzebox() ? UZEBOX_DATA - UZEBOX_RAM : ARDUBOY_DATA;
+	while (code && *code && cheatCount < sizeof(cheats) / sizeof(*cheats)) {
+		unsigned at, value;
+		int from = 0, to = 0;
+		bool const read = sscanf(code, " %8x%*[ :=?]%n%8x%n", &at, &from, &value, &to) == 2;
+		int const digits = to - from;
+		if (read && (digits == 2 || digits == 4 || digits == 8) && at >= least && at < end && end - at >= (unsigned) digits / 2) {
+			cheats[cheatCount++] = (struct Cheat) { at, value, (uint8_t) (digits / 2) };
+		} else if (log_cb) {
+			log_cb(RETRO_LOG_WARN, ARQ_NAME ": a cheat wasn't understood: it's an address in RAM and a value, as in 0123:63.\n");
+		}
+		code = strpbrk(code, "+\n;");
+		code = code ? code + 1 : NULL;
+	}
+}
+
+static void pokeCheats(void) {
+	uint8_t* const ram = isUzebox() ? uzebox.s.data + UZEBOX_RAM : arduboy.s.data;
+	for (unsigned i = 0; i < cheatCount; i++) {
+		for (unsigned k = 0; k < cheats[i].bytes; k++) {
+			ram[cheats[i].at + k] = (uint8_t) (cheats[i].value >> 8 * k);
+		}
+	}
+}
+
 void retro_run(void) {
 	input_poll_cb();
 	optionsRefresh(environ_cb);
+	pokeCheats();
 	if (isUzebox()) {
 		uint16_t pads[2] = { 0, 0 };
 		// libretro's buttons are numbered in the order a SNES pad sends them
 		for (unsigned port = 0; port < 2; port++) {
-			for (unsigned id = RETRO_DEVICE_ID_JOYPAD_B; id <= RETRO_DEVICE_ID_JOYPAD_R; id++) {
-				pads[port] |= (uint16_t) (down(port, id) << id);
-			}
+			pads[port] = (uint16_t) padHeld(port);
 		}
 		uzeboxRun(&uzebox, pads);
 		drawUzebox();
@@ -275,9 +336,10 @@ void retro_run(void) {
 		{ ARDUBOY_LEFT, RETRO_DEVICE_ID_JOYPAD_LEFT }, { ARDUBOY_RIGHT, RETRO_DEVICE_ID_JOYPAD_RIGHT },
 		{ ARDUBOY_A, RETRO_DEVICE_ID_JOYPAD_B }, { ARDUBOY_B, RETRO_DEVICE_ID_JOYPAD_A },
 	};
+	unsigned const held = padHeld(0);
 	uint8_t buttons = 0;
 	for (size_t i = 0; i < sizeof(map) / sizeof(*map); i++) {
-		buttons |= down(0, map[i].id) ? map[i].button : 0;
+		buttons |= held >> map[i].id & 1 ? map[i].button : 0;
 	}
 	arduboyRun(&arduboy, buttons);
 	drawArduboy();
@@ -359,8 +421,10 @@ static void describeInputs(void) {
 #define CROSS(port) PAD(port, UP, "Up"), PAD(port, DOWN, "Down"), PAD(port, LEFT, "Left"), PAD(port, RIGHT, "Right")
 #define SNES(port) CROSS(port), PAD(port, B, "B"), PAD(port, A, "A"), PAD(port, Y, "Y"), PAD(port, X, "X"), \
 	PAD(port, L, "L"), PAD(port, R, "R"), PAD(port, SELECT, "Select"), PAD(port, START, "Start")
-	static struct retro_input_descriptor ard[] = { CROSS(0), PAD(0, B, "A"), PAD(0, A, "B"), { 0, 0, 0, 0, NULL } };
-	static struct retro_input_descriptor uze[] = { SNES(0), SNES(1), { 0, 0, 0, 0, NULL } };
+#define STICK(port) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "D-Pad X" }, \
+	{ port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "D-Pad Y" }
+	static struct retro_input_descriptor ard[] = { CROSS(0), STICK(0), PAD(0, B, "A"), PAD(0, A, "B"), { 0, 0, 0, 0, NULL } };
+	static struct retro_input_descriptor uze[] = { SNES(0), STICK(0), SNES(1), STICK(1), { 0, 0, 0, 0, NULL } };
 	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, isUzebox() ? uze : ard);
 }
 
@@ -408,6 +472,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 
 void retro_unload_game(void) {
 	cartFree(&cart);
+	cheatCount = 0;
 	loaded = false;
 }
 
@@ -494,10 +559,12 @@ size_t retro_get_memory_size(unsigned id) {
 }
 
 void retro_cheat_reset(void) {
+	cheatCount = 0;
 }
 
 void retro_cheat_set(unsigned index, bool enabled, const char* code) {
 	(void) index;
-	(void) enabled;
-	(void) code;
+	if (enabled && loaded) {
+		addCheats(code);
+	}
 }

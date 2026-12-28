@@ -54,6 +54,10 @@ one cycle short and two are 261 lines, 0.4% fast. The core gives the frontend as
 each frame really made, so their pitch holds and the frontend's rate control takes up the difference.
 The one cycle isn't explained by a manual yet.
 
+Beside its sibling emulators it still lacks: release and nightly builds, AppImages and Android packages, and two
+players on one link (neither console has a common link cable). It has cheats, soft patches, screen colors and the
+left stick as the D-pad as they do.
+
 Speed: a Uzebox game runs at about 430 to 610 frames a second on the fast cores of the RP5, Classic and
 Nova, 2.5 times what it did. The Uzebox's colour clock is a timer that wraps every cycle, and stepping
 through that was two thirds of the time. On an RK3566 six Uzebox
