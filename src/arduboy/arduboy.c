@@ -724,6 +724,8 @@ void arduboyRun(struct Arduboy* a, uint8_t buttons) {
 	}
 	ssdRun(&s->display, end, ARDUBOY_CLOCK);
 	s->frameStart = end;
+	// As a load leaves it, so a state is the same bytes whether or not one was loaded: netplay compares them
+	schedule(a);
 	// SP and SREG where achievements look for them
 	s->data[0x5D] = (uint8_t) s->cpu.sp;
 	s->data[0x5E] = (uint8_t) (s->cpu.sp >> 8);

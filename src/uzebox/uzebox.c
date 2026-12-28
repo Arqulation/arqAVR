@@ -525,6 +525,9 @@ void uzeboxRun(struct Uzebox* u, const uint16_t pads[2]) {
 	}
 	soundTo(u, s->cpu.cycles);
 	s->frameStart = s->cpu.cycles;
+	// As a load leaves it, so a state is the same bytes whether or not one was loaded: netplay compares them
+	u->frameDone = false;
+	schedule(u);
 }
 
 void uzeboxLoaded(struct Uzebox* u) {
