@@ -80,7 +80,10 @@ Speed: a Uzebox game runs at about 430 to 610 frames a second on the fast cores 
 Nova, 2.5 times what it did. The Uzebox's colour clock is a timer that wraps every cycle, and stepping
 through that was two thirds of the time. On an RK3566 six Uzebox
 games ran at 77 to 102 frames a second and four Arduboy games at 149 to 502, so the interpreter
-reaches full speed there without a recompiler; run-ahead has little room on the Uzebox.
+reaches full speed there without a recompiler. Frames that run-ahead and online play hide aren't drawn,
+which also keeps them out of the Arduboy's automatic blend: two of 104 games had wrong greys with run-ahead
+before. With one frame of run-ahead seven Uzebox games make 50 to 55 frames a second on the RK3566, from 46
+to 52, so it isn't full speed there yet; three Arduboy games make 83 to 349.
 
 ## Decisions
 

@@ -70,6 +70,7 @@ struct Uzebox {
 	int16_t sound[UZEBOX_SAMPLES_MOST];
 	unsigned samples;  // how many of them this frame made
 	bool frameDone;
+	bool hidden;       // the frame won't be shown, so the picture is left as it was; the state is the same
 	// Tests: told of each change of the sync pin
 	void (*sync)(struct Uzebox* u, uint64_t cycle, bool high);
 };

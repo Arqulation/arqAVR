@@ -38,6 +38,9 @@ static void showTo(struct Uzebox* u, uint64_t to) {
 	struct UzeboxState* const s = &u->s;
 	uint64_t const from = s->shown;
 	s->shown = to;
+	if (u->hidden) {
+		return;
+	}
 	uint64_t const row = (s->line - s->vertical + UZEBOX_LINE / 4) / UZEBOX_LINE - FIRST_LINE;
 	if (row >= UZEBOX_HEIGHT) {
 		return;

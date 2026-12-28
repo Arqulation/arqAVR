@@ -316,18 +316,30 @@ static void pokeCheats(void) {
 	}
 }
 
+// Whether this frame is shown: not while run-ahead or netplay runs frames ahead or again
+static bool frameShown(void) {
+	int enabled = 0;
+	return !environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &enabled) || enabled & RETRO_AV_ENABLE_VIDEO;
+}
+
 void retro_run(void) {
 	input_poll_cb();
 	optionsRefresh(environ_cb);
 	pokeCheats();
+	bool const shown = frameShown();
 	if (isUzebox()) {
 		uint16_t pads[2] = { 0, 0 };
 		// libretro's buttons are numbered in the order a SNES pad sends them
 		for (unsigned port = 0; port < 2; port++) {
 			pads[port] = (uint16_t) padHeld(port);
 		}
+		uzebox.hidden = !shown;
 		uzeboxRun(&uzebox, pads);
-		drawUzebox();
+		if (shown) {
+			drawUzebox();
+		} else {
+			video_cb(video, UZEBOX_WIDTH, UZEBOX_HEIGHT, UZEBOX_WIDTH * sizeof(*video));
+		}
 		playMono(uzebox.sound, uzebox.samples);
 		return;
 	}
@@ -342,7 +354,11 @@ void retro_run(void) {
 		buttons |= held >> map[i].id & 1 ? map[i].button : 0;
 	}
 	arduboyRun(&arduboy, buttons);
-	drawArduboy();
+	if (shown) {
+		drawArduboy();
+	} else {
+		video_cb(video, ARDUBOY_WIDTH, ARDUBOY_HEIGHT, ARDUBOY_WIDTH * sizeof(*video));
+	}
 	playMono(arduboy.sound, ARDUBOY_SAMPLES);
 }
 
