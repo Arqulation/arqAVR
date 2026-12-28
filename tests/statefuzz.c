@@ -70,6 +70,7 @@ int main(int argc, char** argv) {
 		arduboyFx(&a, cart.fxData, cart.fxDataSize, cart.fxSave, cart.fxSaveSize);
 	} else {
 		uzeboxInit(&u, cart.flash);
+		uzeboxCard(&u, cart.card, cart.cardSize, cart.cardSectors);
 	}
 	for (unsigned i = 0; i < 200; i++) {
 		if (ardu) {
@@ -78,7 +79,7 @@ int main(int argc, char** argv) {
 			uzeboxRun(&u, none);
 		}
 	}
-	size_t const bytes = ardu ? arduboyStateSize(&a) : sizeof(u.s);
+	size_t const bytes = ardu ? arduboyStateSize(&a) : uzeboxStateSize(&u);
 	uint8_t* const state = ardu ? (uint8_t*) &a.s : (uint8_t*) &u.s;
 	uint8_t* const good = malloc(bytes);
 	memcpy(good, state, bytes);
@@ -90,7 +91,7 @@ int main(int argc, char** argv) {
 	for (; seconds() < end; round++) {
 		memcpy(state, good, bytes);
 		// Half of them only in the machine's own fields, which are most of what can go wrong
-		size_t const own = ardu ? sizeof(a.s) - sizeof(a.s.fxChanged) : bytes;
+		size_t const own = ardu ? sizeof(a.s) - sizeof(a.s.fxChanged) : sizeof(u.s) - sizeof(u.s.cardChanged);
 		damage(state, pick(2) ? bytes : own < bytes ? own : bytes);
 		double const before = seconds();
 		at = round;

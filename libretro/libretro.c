@@ -380,6 +380,23 @@ static void fxBeside(const char* path) {
 	}
 }
 
+// An SD card's image beside a Uzebox game, or its archive: game.img
+static void cardBeside(const char* path) {
+	char name[4096];
+	const char* const dot = strrchr(path, '.');
+	size_t const n = dot && !strpbrk(dot, "/\\") ? (size_t) (dot - path) : strlen(path);
+	if (n + 5 > sizeof(name)) {
+		return;
+	}
+	snprintf(name, sizeof(name), "%.*s.img", (int) n, path);
+	size_t size;
+	uint8_t* const image = arqReadFile(name, &size);
+	if (image && !cartGiveCard(&cart, image, size)) {
+		free(image);
+		if (log_cb) log_cb(RETRO_LOG_WARN, ARQ_NAME ": the SD card image isn't 256 KiB to 1 GiB, so it isn't used\n");
+	}
+}
+
 static bool loadCart(const struct retro_game_info* game, const char** why) {
 	// A file the frontend took from an archive is named archive#file. The archive is read again, for the
 	// FX data beside the program.
@@ -394,6 +411,9 @@ static bool loadCart(const struct retro_game_info* game, const char** why) {
 		bool const good = data && cartLoad(&cart, data, size, hash + 1, why);
 		free(data);
 		if (good) {
+			if (isUzebox()) {
+				cardBeside(archive);
+			}
 			return true;
 		}
 	}
@@ -412,6 +432,9 @@ static bool loadCart(const struct retro_game_info* game, const char** why) {
 	free(own);
 	if (good && game->path && !*archive && !cart.fxData && !isUzebox()) {
 		fxBeside(game->path);
+	}
+	if (good && game->path && isUzebox()) {
+		cardBeside(*archive ? archive : game->path);
 	}
 	return good;
 }
@@ -454,6 +477,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	loaded = true;
 	if (isUzebox()) {
 		uzeboxInit(&uzebox, cart.flash);
+		uzeboxCard(&uzebox, cart.card, cart.cardSize, cart.cardSectors);
 	} else {
 		arduboyInit(&arduboy, cart.flash);
 		arduboyFx(&arduboy, cart.fxData, cart.fxDataSize, cart.fxSave, cart.fxSaveSize);
@@ -485,7 +509,7 @@ unsigned retro_get_region(void) {
 #define STATE_VERSION 0u        // 0 until the first release: states aren't kept between builds
 
 static void* machineState(size_t* size) {
-	*size = isUzebox() ? sizeof(uzebox.s) : arduboyStateSize(&arduboy);
+	*size = isUzebox() ? uzeboxStateSize(&uzebox) : arduboyStateSize(&arduboy);
 	return isUzebox() ? (void*) &uzebox.s : (void*) &arduboy.s;
 }
 
@@ -550,7 +574,7 @@ void* retro_get_memory_data(unsigned id) {
 size_t retro_get_memory_size(unsigned id) {
 	switch (id) {
 	case RETRO_MEMORY_SAVE_RAM:
-		return !loaded ? 0 : isUzebox() ? UZEBOX_EEPROM : arduboySaveSize(&arduboy);
+		return !loaded ? 0 : isUzebox() ? uzeboxSaveSize(&uzebox) : arduboySaveSize(&arduboy);
 	case RETRO_MEMORY_SYSTEM_RAM:
 		return !loaded ? 0 : isUzebox() ? UZEBOX_DATA - UZEBOX_RAM : ARDUBOY_DATA;
 	default:

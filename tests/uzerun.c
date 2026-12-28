@@ -78,6 +78,7 @@ int main(int argc, char** argv) {
 			continue;
 		}
 		uzeboxInit(&u, cart.flash);
+		uzeboxCard(&u, cart.card, cart.cardSize, cart.cardSectors);
 		u.sync = syncs ? syncChanged : NULL;
 		uint32_t pictures = 0, sounds = 0, last = 0;
 		unsigned changed = 0, heard = 0, odd = 0;

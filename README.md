@@ -4,11 +4,15 @@ An emulator of the Arduboy and the Uzebox, as a libretro core and a standalone a
 both run. docs/ROADMAP.md says where it stands.
 
 - The Arduboy with its display's own refresh, scrolling, contrast and RGB light, and the FX's flash chip
-- The Uzebox with two SNES pads and the 128K SPI RAM; no SD card yet
+- The Uzebox with two SNES pads and the 128K SPI RAM and an SD card
 - Greys that games make by flickering held still, screen colors, the left stick as the D-pad
 - Saves, exact save states, RetroAchievements, soft patches
 - Cheats: `0123:63`, an address in RAM and what to put there (2, 4 or 8 digits, the lowest byte first in memory);
   several are joined by `+`. The addresses are those RetroAchievements uses.
+
+A Uzebox game that wants files on its SD card gets them from its `.zip`: whatever is zipped with the `.uze` is on the
+card, under 8.3 names. Or put an image of a whole card (256 KiB to 1 GiB) beside the game, `game.img` for `game.uze`.
+Neither is ever written to: what a game writes is kept in its save, up to 128 KiB.
 
     git submodule update --init
     cmake -B build && make -C build -j2

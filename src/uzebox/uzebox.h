@@ -10,6 +10,7 @@
 #include "avr/avr.h"
 #include "avr/eeprom.h"
 #include "avr/timer.h"
+#include "uzebox/sdcard.h"
 #include "uzebox/spiram.h"
 
 #include <stdbool.h>
@@ -38,7 +39,6 @@ enum { UZEBOX_T0, UZEBOX_T1, UZEBOX_T2, UZEBOX_TIMERS };
 struct UzeboxState {
 	struct Avr cpu;
 	uint8_t data[UZEBOX_DATA];
-	uint8_t eeprom[UZEBOX_EEPROM];
 	struct Timer timers[UZEBOX_TIMERS];
 	uint8_t temp;
 	struct Eeprom rom;
@@ -56,10 +56,15 @@ struct UzeboxState {
 	uint8_t spiIn;       // the byte coming in: SPDR has the one before until it is whole
 	bool broad;          // in the vertical sync's broad pulses
 	struct SpiRam ram;
+	struct SdCard card;
+	// The save: with a card, what was written to it follows the EEPROM. Without one the state ends there.
+	uint8_t eeprom[UZEBOX_EEPROM];
+	struct SdChanges cardChanged;
 };
 
 struct Uzebox {
 	const uint8_t* flash;
+	struct SdImage cardImage;
 	struct UzeboxState s;
 	uint8_t picture[UZEBOX_HEIGHT][UZEBOX_WIDTH];  // as the port has it: blue 2 bits, green 3, red 3
 	int16_t sound[UZEBOX_SAMPLES_MOST];
@@ -71,6 +76,10 @@ struct Uzebox {
 
 // Puts the game in, its EEPROM erased, and resets.
 void uzeboxInit(struct Uzebox* u, const uint8_t* flash);
+// Puts a card in, before the first frame: its first bytes, which stay the caller's, and its size.
+void uzeboxCard(struct Uzebox* u, const uint8_t* bytes, size_t size, uint32_t sectors);
+size_t uzeboxStateSize(const struct Uzebox* u);
+size_t uzeboxSaveSize(const struct Uzebox* u);
 // The reset button: the EEPROM stays.
 void uzeboxReset(struct Uzebox* u);
 // Runs a frame with these buttons down on each pad, bit n the nth the pad shifts out (B, Y, Select,

@@ -27,6 +27,9 @@ struct Cart {
 	size_t fxDataSize;
 	uint8_t* fxSave;
 	size_t fxSaveSize;
+	uint8_t* card;                   // the start of the Uzebox's SD card, zeros after it; NULL without
+	size_t cardSize;
+	uint32_t cardSectors;            // the whole card's
 };
 
 // Reads a game: Intel HEX (.hex), an .arduboy package, a .uze, or a .zip holding any of them. wanted is
@@ -35,6 +38,9 @@ struct Cart {
 bool cartLoad(struct Cart* cart, const uint8_t* data, size_t size, const char* wanted, const char** error);
 // Gives a loaded Arduboy game the FX data kept beside it; the bytes are copied.
 bool cartGiveFx(struct Cart* cart, const uint8_t* data, size_t size);
+// Gives a loaded Uzebox game a card image, the whole of a card with its partition table; it is the
+// cart's from then on. False, and still the caller's, when no card is that size.
+bool cartGiveCard(struct Cart* cart, uint8_t* image, size_t size);
 void cartFree(struct Cart* cart);
 
 #endif

@@ -16,7 +16,7 @@ result, flag and cycle count (avrtest), and binutils in every opcode (tests/deco
   the EEPROM. The library's five files that need it all run. The chip starts with its select pin (PD1)
   driven high, as the FX's bootloader leaves it: one game never makes the pin an output itself.
 - **Uzebox:** the 43 games of the RetroAchievements set ran 500 frames each, and all draw their picture.
-  Three say they miss the SD card or a file on it.
+  Three say they miss the SD card or a file on it, which the set doesn't have.
   The added SPI RAM (23LC1024) works, checked by a program of our own (tests/avr/spiram.c).
 - Pictures and sound are the same on x86-64 and 64-bit ARM where both were run, and save states replay
   exactly in both RetroAchievements sets.
@@ -40,7 +40,15 @@ with a shorter precharge. Both come to about 570, if the first was at the librar
 It is an RC oscillator, so real ones differ by some percent. One owner's notes have a pause of about 8 rows between
 refreshes; the data sheet doesn't, so it isn't done.
 
-Left in milestone 2: the SD card; the sound listened to.
+The Uzebox's SD card is a standard capacity one, from the SD Association's Physical Layer Simplified Specification
+9.10 (src/uzebox/sdcard.c), because the kernel's drivers address it by the byte. Its answers match in 34 checks
+(tests/sdtest.c), and the kernel's four drivers read it, two of them writing too, in 25 checks of our own programs around them.
+Its contents are the files zipped with the game, made into a FAT16 partition that fsck.fat finds no fault in
+(src/cart/card.c), or an image beside the game. What the specification leaves open and is chosen here: a command's
+answer comes on the second byte, since one driver never looks at the first; a block follows after 4 bytes and a write
+takes 64, where real cards take longer; CMD0 also turns the CRCs off. A 7z's other files aren't put on a card yet.
+
+Left in milestone 2: the sound listened to; the SD card with a game's real files.
 
 The Uzebox's window was measured over the 43 games of the RetroAchievements set: 224 lines from line 27, and
 1464 cycles from cycle 289, which holds every game's picture but the last 3 or 4 lines of two that sit lower.

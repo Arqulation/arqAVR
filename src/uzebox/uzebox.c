@@ -12,6 +12,7 @@
 // The ATmega644's registers, by data address (data sheet, section 28)
 enum {
 	PINA = 0x20, DDRA = 0x21, PORTA = 0x22, PINB = 0x23, DDRB = 0x24, PORTB = 0x25, PINC = 0x26, DDRC = 0x27, PORTC = 0x28, PIND = 0x29,
+	DDRD = 0x2A, PORTD = 0x2B,
 	TIFR0 = 0x35, TIFR1 = 0x36, TIFR2 = 0x37, PCIFR = 0x3B, EIFR = 0x3C, EECR = 0x3F, GTCCR = 0x43, TCCR0A = 0x44, TCCR0B = 0x45, TCNT0 = 0x46,
 	OCR0A = 0x47, OCR0B = 0x48, SPCR = 0x4C, SPSR = 0x4D, SPDR = 0x4E, SMCR = 0x53, MCUSR = 0x54, WDTCSR = 0x60, TIMSK0 = 0x6E, TIMSK1 = 0x6F,
 	TIMSK2 = 0x70, ADCL = 0x78, ADCH = 0x79, ADCSRA = 0x7A, TCCR1A = 0x80, TCCR2A = 0xB0, TCCR2B = 0xB1, TCNT2 = 0xB2, OCR2A = 0xB3, OCR2B = 0xB4,
@@ -199,7 +200,10 @@ static void spiSend(struct Uzebox* u, uint8_t v) {
 	d[SPSR] |= 0x80;  // seen once the byte has gone
 	unsigned const divider = (4u << 2 * (d[SPCR] & 3) >> ((d[SPCR] & 3) == 3)) >> (d[SPSR] & 1);
 	u->s.spiDone = now + 1 + 8 * divider;
-	u->s.spiIn = u->s.ram.selected ? spiRamByte(&u->s.ram, v) : 0xFF;  // no card yet
+	u->s.spiIn = u->s.ram.selected ? spiRamByte(&u->s.ram, v) : 0xFF;
+	if (u->s.card.selected) {
+		u->s.spiIn &= sdByte(&u->s.card, &u->cardImage, &u->s.cardChanged, v);
+	}
 }
 
 static void adcControl(struct Uzebox* u, uint8_t v) {
@@ -268,6 +272,10 @@ static void portWrite(struct Uzebox* u, uint16_t at, uint8_t v) {
 			showTo(u, u->s.cpu.cycles);
 			d[at] = v;
 		}
+		break;
+	case PORTD: case DDRD:
+		d[at] = v;
+		sdSelect(&u->s.card, d[DDRD] & ~d[PORTD] & 0x40);
 		break;
 	default:
 		d[at] = v;
@@ -452,6 +460,7 @@ static void chipReset(struct Uzebox* u, uint8_t cause) {
 	s->spiDone = 0;
 	s->spiIn = 0;
 	spiRamSelect(&s->ram, false);
+	sdSelect(&s->card, false);
 	s->adcDone = s->watchdogAt = NEVER;
 	s->spiFlagRead = false;
 	s->cpu = (struct Avr) { .cycles = now, .sp = UZEBOX_DATA - 1 };
@@ -465,8 +474,23 @@ void uzeboxInit(struct Uzebox* u, const uint8_t* flash) {
 	memset(u->s.eeprom, 0xFF, sizeof(u->s.eeprom));
 	u->s.noise = 0x2545F491;
 	spiRamReset(&u->s.ram);
+	sdPowerUp(&u->s.card);
 	u->s.sampleEnd = UZEBOX_LINE;
 	chipReset(u, 1);
+}
+
+void uzeboxCard(struct Uzebox* u, const uint8_t* bytes, size_t size, uint32_t sectors) {
+	sdImageMake(&u->cardImage, bytes, size, sectors);
+}
+
+_Static_assert(offsetof(struct UzeboxState, cardChanged) == offsetof(struct UzeboxState, eeprom) + UZEBOX_EEPROM, "one save");
+
+size_t uzeboxStateSize(const struct Uzebox* u) {
+	return u->cardImage.sectors ? sizeof(u->s) : offsetof(struct UzeboxState, cardChanged);
+}
+
+size_t uzeboxSaveSize(const struct Uzebox* u) {
+	return UZEBOX_EEPROM + (u->cardImage.sectors ? sizeof(u->s.cardChanged) : 0);
 }
 
 void uzeboxReset(struct Uzebox* u) {
@@ -523,6 +547,7 @@ void uzeboxLoaded(struct Uzebox* u) {
 	loadedBool(&s->spiFlagRead);
 	loadedBool(&s->broad);
 	loadedBool(&s->ram.selected);
+	sdLoaded(&s->card);
 	s->soundSum = loadedWithin(s->soundSum, 1 << 24);
 	s->soundLevel = loadedWithin(s->soundLevel, 1 << 24);
 	u->frameDone = false;

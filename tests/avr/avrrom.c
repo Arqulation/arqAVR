@@ -10,6 +10,7 @@
 
 // avrrom arduboy|uzebox program.bin: runs one of our test programs (tests/avr) for four seconds and
 // prints the results it left in the EEPROM. 0 when all are 1 and the program reached its end.
+// avrrom uzebox program.bin card.img [after.img]: with that SD card in, and the card as it was left.
 // avrrom light light.bin: the light at each of that program's steps.
 
 static int lightSteps(const uint8_t* flash) {
@@ -44,9 +45,9 @@ static int lightSteps(const uint8_t* flash) {
 int main(int argc, char** argv) {
 	static uint8_t flash[0x10000];
 	memset(flash, 0xFF, sizeof(flash));
-	bool const ardu = argc == 3 && !strcmp(argv[1], "arduboy");
-	bool const light = argc == 3 && !strcmp(argv[1], "light");
-	FILE* const f = argc == 3 ? fopen(argv[2], "rb") : NULL;
+	bool const ardu = argc >= 3 && !strcmp(argv[1], "arduboy");
+	bool const light = argc >= 3 && !strcmp(argv[1], "light");
+	FILE* const f = argc >= 3 ? fopen(argv[2], "rb") : NULL;
 	if (!f || !fread(flash, 1, sizeof(flash), f)) {
 		return 2;
 	}
@@ -65,9 +66,24 @@ int main(int argc, char** argv) {
 	} else {
 		static struct Uzebox u;
 		uzeboxInit(&u, flash);
+		static uint8_t card[80 << 20];
+		FILE* const image = argc > 3 ? fopen(argv[3], "rb") : NULL;
+		size_t const size = image ? fread(card, 1, sizeof(card), image) : 0;
+		if (image) {
+			fclose(image);
+			uzeboxCard(&u, card, size, (uint32_t) (size / 512));
+		}
 		uint16_t const pads[2] = { 0, 0 };
 		for (unsigned i = 0; i < 240; i++) {
 			uzeboxRun(&u, pads);
+		}
+		FILE* const after = argc > 4 ? fopen(argv[4], "wb") : NULL;
+		if (after) {
+			for (unsigned i = 0; i < u.s.cardChanged.used; i++) {
+				memcpy(card + 512u * u.s.cardChanged.list[i].sector, u.s.cardChanged.list[i].bytes, 512);
+			}
+			fwrite(card, 1, size, after);
+			fclose(after);
 		}
 		eeprom = u.s.eeprom;
 	}

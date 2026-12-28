@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Magnominus
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "cart/card.h"
 #include "cart/cart.h"
 
 #include <stdlib.h>
@@ -13,6 +14,10 @@
 // The .uze header, and the most a file in a package may unpack to (the FX's chip is 16 MiB)
 #define UZE_HEADER 512
 #define MEMBER_MOST (16u << 20)
+// The most the files on an SD card may come to, and the sizes a card image may have
+#define CARD_MOST (256u << 20)
+#define CARD_LEAST (256u << 10)
+#define CARD_IMAGE_MOST (1u << 30)
 
 static uint32_t le16(const uint8_t* p) {
 	return p[0] | p[1] << 8;
@@ -375,6 +380,50 @@ static bool readPackage(struct Cart* cart, const struct Zip* z, const struct Mem
 
 // ----
 
+// Files that come with a game but aren't for it
+static bool forReading(const struct Member* m) {
+	static const char* const ends[] = { ".txt", ".md", ".nfo", ".diz", ".pdf", ".htm", ".html", ".url", ".png", ".jpg", ".jpeg", ".gif" };
+	for (unsigned i = 0; i < sizeof(ends) / sizeof(*ends); i++) {
+		if (nameEnds(m, ends[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The files zipped with a Uzebox game are its SD card. Other games and texts go on it too, but don't make
+// one of themselves.
+static void readCard(struct Cart* cart, const struct Zip* z, const struct Member* game) {
+	static struct CardFile files[CARD_FILES_MOST];
+	unsigned count = 0;
+	size_t total = 0;
+	bool wanted = false;
+	size_t at = z->directory;
+	struct Member m;
+	for (unsigned i = 0; i < z->count && count < CARD_FILES_MOST && zipNext(z, &at, &m); i++) {
+		const char* name = m.name;
+		for (size_t k = 0; k < m.nameLength; k++) {
+			name = m.name[k] == '/' ? m.name + k + 1 : name;
+		}
+		// Not folders, nor the hidden files a Mac adds
+		if (m.header == game->header || name == m.name + m.nameLength || *name == '.' || m.size > CARD_MOST - total) {
+			continue;
+		}
+		uint8_t* const bytes = zipRead(z, &m);
+		if (bytes) {
+			files[count++] = (struct CardFile) { m.name, m.nameLength, bytes, m.size };
+			total += m.size;
+			wanted |= !forReading(&m) && !nameEnds(&m, ".uze") && !nameEnds(&m, ".hex") && !nameEnds(&m, ".arduboy");
+		}
+	}
+	if (wanted) {
+		cart->card = cardMake(files, count, &cart->cardSize, &cart->cardSectors);
+	}
+	while (count) {
+		free((void*) files[--count].bytes);
+	}
+}
+
 static bool readAny(struct Cart* cart, const uint8_t* data, size_t size, const char* wanted, int depth, const char** error) {
 	if (size > UZE_HEADER && !memcmp(data, "UZEBOX", 6)) {
 		return readUze(cart, data, size, error);
@@ -396,6 +445,7 @@ static bool readAny(struct Cart* cart, const uint8_t* data, size_t size, const c
 			*error = "the game in the archive is damaged";
 			return false;
 		}
+		struct Member const game = m;
 		bool const good = readAny(cart, inner, m.size, NULL, depth + 1, error);
 		free(inner);
 		// An FX game's data, beside its program
@@ -408,6 +458,9 @@ static bool readAny(struct Cart* cart, const uint8_t* data, size_t size, const c
 				cart->fxSave = zipRead(&z, &m);
 				cart->fxSaveSize = cart->fxSave ? m.size : 0;
 			}
+		}
+		if (good && cart->machine == CART_UZEBOX) {
+			readCard(cart, &z, &game);
 		}
 		return good;
 	}
@@ -446,9 +499,23 @@ bool cartGiveFx(struct Cart* cart, const uint8_t* data, size_t size) {
 	return true;
 }
 
+bool cartGiveCard(struct Cart* cart, uint8_t* image, size_t size) {
+	// The card's size register counts in steps of 256 KiB
+	if (cart->machine != CART_UZEBOX || size < CARD_LEAST || size > CARD_IMAGE_MOST) {
+		return false;
+	}
+	free(cart->card);
+	cart->card = image;
+	cart->cardSize = size;
+	cart->cardSectors = (uint32_t) ((size + CARD_LEAST - 1) / CARD_LEAST * (CARD_LEAST / 512));
+	return true;
+}
+
 void cartFree(struct Cart* cart) {
 	free(cart->fxData);
 	free(cart->fxSave);
-	cart->fxData = cart->fxSave = NULL;
-	cart->fxDataSize = cart->fxSaveSize = 0;
+	free(cart->card);
+	cart->fxData = cart->fxSave = cart->card = NULL;
+	cart->fxDataSize = cart->fxSaveSize = cart->cardSize = 0;
+	cart->cardSectors = 0;
 }
