@@ -72,7 +72,7 @@ after a load, at each of 250 frames.
 
 Each night that main has changed, GitHub builds the cores, AppImages and APK (.github/workflows/nightly.yml).
 
-Beside its sibling emulators it still lacks: a release and its workflow, and two
+Beside its sibling emulators it still lacks: a first release, and two
 players on one link (neither console has a common link cable). It has cheats, soft patches, screen colors and the
 left stick as the D-pad as they do.
 
