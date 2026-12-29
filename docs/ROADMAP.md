@@ -65,7 +65,7 @@ The one cycle isn't explained by a manual yet.
 Run-ahead, rewind and netplay were tried with the app and the core. Two frames of run-ahead leave the RAM, the save and
 the sound of all 147 games as a plain run has them, 400 frames of each with buttons pressed. In the app, rewinding
 goes back through exactly the frames that were played, and two copies playing one game over the network agree at
-all 439 checks of their state, on both systems. That was on one machine: a slow or lossy network hasn't been tried.
+all 439 checks of their state, on both systems. That was on one machine.
 Netplay compares states byte by byte, so a state must be the same bytes after a load as after a run: about 1 check in
 40 failed until the CPU's next event was worked out at a frame's end too. All 147 games now save the same bytes again
 after a load, at each of 250 frames.
