@@ -70,6 +70,12 @@ Netplay compares states byte by byte, so a state must be the same bytes after a 
 40 failed until the CPU's next event was worked out at a frame's end too. All 147 games now save the same bytes again
 after a load, at each of 250 frames.
 
+Over a relay that delays the connection, an Arduboy and a Uzebox game agreed at all of 920 checks between them: direct, 20 to 30 ms
+each way, 60 to 80 ms, 80 to 120 ms with one message in 50 held 250 ms more, and one cut after 15 seconds. All ran at full
+speed but the worst, which waited for the other player often enough to lose about 15% of its frames. After the cut both
+players' games ran on, each told that the other had left. Not tried: a connection that goes silent without closing, and two
+machines.
+
 Each night that main has changed, GitHub builds the cores, AppImages and APK (.github/workflows/nightly.yml).
 
 Beside its sibling emulators it still lacks: a first release, and two
