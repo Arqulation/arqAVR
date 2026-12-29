@@ -78,6 +78,13 @@ machines.
 
 Each night that main has changed, GitHub builds the cores, AppImages and APK (.github/workflows/nightly.yml).
 
+A release's files are built the same way when it is published (release.yml). A trial build's AppImages and cores show both
+systems' pictures on an x86-64 mini PC and a Retroid Pocket 5, in the app and in RetroArch. On an RK3566 the core runs in
+RetroArch and the app runs, both without a screen: its graphics driver crashes on a hidden desktop, with RetroArch's own menu
+too. The app, drawing in software, makes 66 frames a second there with a Uzebox game and 102 with an Arduboy one. The APK
+hasn't been tried. When a save has changed, the app writes it as the game runs, every 300 frames, and waits for the card:
+86 ms with nothing else running, and once 20 seconds while other programs were using the same device.
+
 Beside its sibling emulators it still lacks: a first release, and two
 players on one link (neither console has a common link cable). It has cheats, soft patches, screen colors and the
 left stick as the D-pad as they do.
