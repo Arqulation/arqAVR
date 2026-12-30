@@ -212,6 +212,25 @@ static bool readHex(struct Cart* cart, const uint8_t* data, size_t size, const c
 	return any;
 }
 
+// A .hex doesn't say which machine it is for. The Uzebox's chip has 28 vectors, each a JMP, where the Arduboy's has
+// 43 (ATmega644 data sheet, table 10-1; ATmega32U4, table 9-1), and twice the flash.
+static bool readLooseHex(struct Cart* cart, const uint8_t* data, size_t size, const char** error) {
+	cart->flashSize = UZEBOX_FLASH;
+	if (!readHex(cart, data, size, error)) {
+		return false;
+	}
+	unsigned vectors = 0;
+	while (vectors < 43 && (cart->flash[4 * vectors] & 0xFE) == 0x0C && (cart->flash[4 * vectors + 1] & 0xFE) == 0x94) {
+		vectors++;
+	}
+	if (vectors == 28 || cart->programEnd > ARDUBOY_FLASH) {
+		cart->machine = CART_UZEBOX;
+	} else {
+		cart->flashSize = ARDUBOY_FLASH;
+	}
+	return true;
+}
+
 static bool looksHex(const uint8_t* data, size_t size) {
 	size_t at = 0;
 	while (at < size && at < 64 && (data[at] == '\r' || data[at] == '\n' || data[at] == ' ')) {
@@ -479,7 +498,7 @@ static bool readAny(struct Cart* cart, const uint8_t* data, size_t size, const c
 		return good;
 	}
 	if (looksHex(data, size)) {
-		return readHex(cart, data, size, error);
+		return readLooseHex(cart, data, size, error);
 	}
 	*error = "it isn't a .hex, .arduboy or .uze game";
 	return false;

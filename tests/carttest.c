@@ -33,6 +33,19 @@ static void made(void) {
 	check(!cartLoad(&c, (const uint8_t*) sum, sizeof(sum) - 1, NULL, &why), "a wrong checksum is refused");
 	static const char far[] = ":020000040001F9\n:01000000AA55\n:00000001FF\n";
 	check(!cartLoad(&c, (const uint8_t*) far, sizeof(far) - 1, NULL, &why), "past the flash is refused");
+	static const char big[] = ":020000020800F4\n:01000000AA55\n:00000001FF\n";
+	check(cartLoad(&c, (const uint8_t*) big, sizeof(big) - 1, NULL, &why) && c.machine == CART_UZEBOX && c.flashSize == 0x10000,
+		"HEX too large for the Arduboy is the Uzebox's");
+	cartFree(&c);
+	for (unsigned n = 27; n < 30; n++) {
+		char jumps[30 * 20 + 16];
+		size_t at = 0;
+		for (unsigned i = 0; i < n; i++) {
+			at += (size_t) snprintf(jumps + at, sizeof(jumps) - at, ":04%04X000C940000%02X\n", 4 * i, (0u - 4 - 4 * i - 0x0C - 0x94) & 0xFF);
+		}
+		check(cartLoad(&c, (const uint8_t*) jumps, at, NULL, &why) && c.machine == (n == 28 ? CART_UZEBOX : CART_ARDUBOY), "HEX by its vectors");
+		cartFree(&c);
+	}
 	uint8_t uze[512 + 4] = "UZEBOX\1";
 	uze[8] = 4;
 	memcpy(uze + 512, "\1\2\3\4", 4);
