@@ -11,7 +11,8 @@ both run. docs/ROADMAP.md says where it stands.
   several are joined by `+`. The addresses are those RetroAchievements uses.
 
 A Uzebox game that wants files on its SD card gets them from its `.zip`: whatever is zipped with the `.uze` is on the
-card, under 8.3 names. Or put an image of a whole card (256 KiB to 1 GiB) beside the game, `game.img` for `game.uze`.
+card, under 8.3 names. A game that keeps its files inside its own `.uze` is on the card too, so leave the name its
+author gave it. Or put an image of a whole card (256 KiB to 1 GiB) beside the game, `game.img` for `game.uze`.
 Neither is ever written to: what a game writes is kept in its save, up to 128 KiB.
 
     git submodule update --init

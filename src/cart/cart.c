@@ -239,6 +239,20 @@ static bool readUze(struct Cart* cart, const uint8_t* data, size_t size, const c
 	return true;
 }
 
+// Whether a .uze has more than its program: files packed in after it, which the game reads from itself on the card
+static bool carriesFiles(const uint8_t* data, size_t size) {
+	if (size <= UZE_HEADER || memcmp(data, "UZEBOX", 6)) {
+		return false;
+	}
+	uint32_t const program = le32(data + 8);
+	for (size_t i = UZE_HEADER + (size_t) program; i < size; i++) {
+		if (data[i] && data[i] != 0xFF) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // ---- .arduboy: a .zip with an info.json that lists the game's builds
 
 // Just enough JSON for info.json: the end of the value at p (strings, nested objects and arrays).
@@ -391,8 +405,8 @@ static bool forReading(const struct Member* m) {
 	return false;
 }
 
-// The files zipped with a Uzebox game are its SD card. Other games and texts go on it too, but don't make
-// one of themselves.
+// The files zipped with a Uzebox game are its SD card, with the game. Other games and texts go on it too, but
+// don't make one of themselves, and nor does the game unless it has files in it.
 static void readCard(struct Cart* cart, const struct Zip* z, const struct Member* game) {
 	static struct CardFile files[CARD_FILES_MOST];
 	unsigned count = 0;
@@ -406,14 +420,14 @@ static void readCard(struct Cart* cart, const struct Zip* z, const struct Member
 			name = m.name[k] == '/' ? m.name + k + 1 : name;
 		}
 		// Not folders, nor the hidden files a Mac adds
-		if (m.header == game->header || name == m.name + m.nameLength || *name == '.' || m.size > CARD_MOST - total) {
+		if (name == m.name + m.nameLength || *name == '.' || m.size > CARD_MOST - total) {
 			continue;
 		}
 		uint8_t* const bytes = zipRead(z, &m);
 		if (bytes) {
 			files[count++] = (struct CardFile) { m.name, m.nameLength, bytes, m.size };
 			total += m.size;
-			wanted |= !forReading(&m) && !nameEnds(&m, ".uze") && !nameEnds(&m, ".hex") && !nameEnds(&m, ".arduboy");
+			wanted |= m.header == game->header ? carriesFiles(bytes, m.size) : !forReading(&m) && !nameEnds(&m, ".uze") && !nameEnds(&m, ".hex") && !nameEnds(&m, ".arduboy");
 		}
 	}
 	if (wanted) {
@@ -509,6 +523,13 @@ bool cartGiveCard(struct Cart* cart, uint8_t* image, size_t size) {
 	cart->cardSize = size;
 	cart->cardSectors = (uint32_t) ((size + CARD_LEAST - 1) / CARD_LEAST * (CARD_LEAST / 512));
 	return true;
+}
+
+void cartGiveItself(struct Cart* cart, const char* name, const uint8_t* data, size_t size) {
+	if (cart->machine == CART_UZEBOX && !cart->card && size <= CARD_MOST && carriesFiles(data, size)) {
+		struct CardFile const file = { name, strlen(name), data, size };
+		cart->card = cardMake(&file, 1, &cart->cardSize, &cart->cardSectors);
+	}
 }
 
 void cartFree(struct Cart* cart) {

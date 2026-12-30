@@ -41,6 +41,8 @@ bool cartGiveFx(struct Cart* cart, const uint8_t* data, size_t size);
 // Gives a loaded Uzebox game a card image, the whole of a card with its partition table; it is the
 // cart's from then on. False, and still the caller's, when no card is that size.
 bool cartGiveCard(struct Cart* cart, uint8_t* image, size_t size);
+// Gives a Uzebox game loaded from a loose .uze a card with that file on it, when the game has files packed in it.
+void cartGiveItself(struct Cart* cart, const char* name, const uint8_t* data, size_t size);
 void cartFree(struct Cart* cart);
 
 #endif

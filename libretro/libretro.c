@@ -445,6 +445,9 @@ static bool loadCart(const struct retro_game_info* game, const char** why) {
 	}
 	*why = "it can't be read";
 	bool const good = data && cartLoad(&cart, data, size, NULL, why);
+	if (good && game->path) {
+		cartGiveItself(&cart, *archive ? hash + 1 : game->path, data, size);
+	}
 	free(own);
 	if (good && game->path && !*archive && !cart.fxData && !isUzebox()) {
 		fxBeside(game->path);

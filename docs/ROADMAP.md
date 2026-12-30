@@ -44,11 +44,14 @@ The Uzebox's SD card is a standard capacity one, from the SD Association's Physi
 9.10 (src/uzebox/sdcard.c), because the kernel's drivers address it by the byte. Its answers match in 34 checks
 (tests/sdtest.c), and the kernel's four drivers read it, two of them writing too, in 25 checks of our own programs around them.
 Its contents are the files zipped with the game, made into a FAT16 partition that fsck.fat finds no fault in
-(src/cart/card.c), or an image beside the game. What the specification leaves open and is chosen here: a command's
+(src/cart/card.c), or an image beside the game. The game's own file is on that card too, and a game with files packed
+into its .uze after the program gets a card for it alone, since it opens itself by name. One game was played with its
+author's real files in both forms, loose and packed: it reads its levels, and a room changed in its editor is still
+changed after a restart. What the specification leaves open and is chosen here: a command's
 answer comes on the second byte, since one driver never looks at the first; a block follows after 4 bytes and a write
 takes 64, where real cards take longer; CMD0 also turns the CRCs off. A 7z's other files aren't put on a card yet.
 
-Left in milestone 2: the sound listened to; the SD card with a game's real files.
+Left in milestone 2: the sound listened to; a second SD card game with its real files.
 
 The Uzebox's window was measured over the 43 games of the RetroAchievements set: 224 lines from line 27, and
 1464 cycles from cycle 289, which holds every game's picture but the last 3 or 4 lines of two that sit lower.

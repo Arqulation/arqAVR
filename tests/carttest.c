@@ -41,6 +41,20 @@ static void made(void) {
 		uze[0x14E + i] = (uint8_t) (crc >> 8 * i);
 	}
 	check(cartLoad(&c, uze, sizeof(uze), NULL, &why) && c.machine == CART_UZEBOX && c.flash[3] == 4 && c.flashSize == 0x10000, ".uze");
+	cartGiveItself(&c, "a/GAME.UZE", uze, sizeof(uze));
+	check(!c.card, "a .uze of only a program makes no card");
+	uint8_t more[1536] = { 0 };
+	memcpy(more, uze, sizeof(uze));
+	cartGiveItself(&c, "a/GAME.UZE", more, sizeof(more));
+	check(!c.card, "nor does one with only padding after it");
+	memcpy(more + 1024, "file", 4);
+	cartGiveItself(&c, "a/GAME.UZE", more, sizeof(more));
+	bool found = false;
+	for (size_t i = 0; c.card && i + 1536 <= c.cardSize; i += 512) {
+		found |= !memcmp(c.card + i, more, sizeof(more));
+	}
+	check(found, "one with files packed in is on its card");
+	cartFree(&c);
 	uze[514] ^= 1;
 	check(!cartLoad(&c, uze, sizeof(uze), NULL, &why), "a damaged .uze is refused");
 	uze[8] = 5;
