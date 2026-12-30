@@ -8,7 +8,7 @@
 #include "cart/cart.h"
 #include "arduboy/arduboy.h"
 #include "uzebox/uzebox.h"
-#include "gdb.h"
+#include "avr/gdb.h"
 
 #include <file/archive_file.h>
 #include <file/file_path.h>

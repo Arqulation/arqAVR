@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Magnominus
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
-#include "gdb.h"
+#include "avr/gdb.h"
 
 #ifdef _WIN32
 
