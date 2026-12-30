@@ -44,6 +44,8 @@ static void plugIn(void);
 #define DEVICE_AUTO RETRO_DEVICE_JOYPAD
 #define DEVICE_PAD RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_JOYPAD, 0)
 #define DEVICE_MOUSE RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_MOUSE, 0)
+// The Uzebox's port 2 only
+#define DEVICE_KEYBOARD RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_KEYBOARD, 0)
 static unsigned devices[2] = { DEVICE_AUTO, DEVICE_AUTO };
 
 // The sections and their order are Arqulators' (docs/OPTIONS.md), the same in every arq emulator. Keys
@@ -80,6 +82,13 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "video",
 		{ { "auto", "Auto" }, { "disabled", "Off" }, { "90", "90 Degrees" }, { "180", "180 Degrees" }, { "270", "270 Degrees" }, { NULL, NULL } },
 		"auto" },
+	{ "arq_avr_mirror", "Screen Mirroring", NULL,
+		"Swaps the picture's sides, for a game made for a screen seen in a mirror. It is mirrored first and turned "
+		"after. Auto: as the game's file asks, which only some Uzebox games' do.",
+		NULL, "video",
+		{ { "auto", "Auto" }, { "disabled", "Off" }, { "horizontal", "Left to Right" }, { "vertical", "Top to Bottom" }, { "both", "Both" },
+			{ NULL, NULL } },
+		"auto" },
 	{ "arq_avr_left_stick_dpad", "Left Stick as D-Pad", NULL,
 		"The left stick presses the D-pad too. Off: the game ignores the left stick.",
 		NULL, "input",
@@ -104,10 +113,10 @@ static struct retro_core_options_v2 options = { categories, optionDefinitions };
 void retro_set_environment(retro_environment_t cb) {
 	environ_cb = cb;
 	static const struct retro_controller_description pads[] = {
-		{ "Auto", DEVICE_AUTO }, { "Pad", DEVICE_PAD }, { "Uzebox Mouse", DEVICE_MOUSE },
+		{ "Auto", DEVICE_AUTO }, { "Pad", DEVICE_PAD }, { "Uzebox Mouse", DEVICE_MOUSE }, { "Uzebox Keyboard", DEVICE_KEYBOARD },
 	};
 	static const struct retro_controller_info info[] = {
-		{ pads, 3 }, { pads, 3 }, { NULL, 0 },
+		{ pads, 3 }, { pads, 4 }, { NULL, 0 },
 	};
 	cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, (void*) info);
 	optionsGive(cb, &options);
@@ -200,7 +209,7 @@ void retro_get_system_av_info(struct retro_system_av_info* info) {
 
 void retro_set_controller_port_device(unsigned port, unsigned device) {
 	if (port < 2) {
-		devices[port] = device == DEVICE_PAD || device == DEVICE_MOUSE ? device : DEVICE_AUTO;
+		devices[port] = device == DEVICE_PAD || device == DEVICE_MOUSE || (port && device == DEVICE_KEYBOARD) ? device : DEVICE_AUTO;
 		if (loaded) {
 			plugIn();
 		}
@@ -266,6 +275,21 @@ static void drawLight(void) {
 	}
 }
 
+static void mirrorPicture(unsigned width, unsigned height) {
+	static const struct OptionChoice choices[] = { { "disabled", 0 }, { "horizontal", 1 }, { "vertical", 2 }, { "both", 3 } };
+	int const ways = optionChoice(environ_cb, "arq_avr_mirror", choices, sizeof(choices) / sizeof(*choices), cart.mirror);
+	unsigned const across = ways & 1 ? width - 1 : 0, down = ways & 2 ? height - 1 : 0;
+	for (unsigned y = 0; ways && y < (down ? height / 2 : height); y++) {
+		for (unsigned x = 0; x < (down ? width : width / 2); x++) {
+			uint32_t* const a = &video[y * width + x];
+			uint32_t* const b = &video[(down ? down - y : y) * width + (across ? across - x : x)];
+			uint32_t const was = *a;
+			*a = *b;
+			*b = was;
+		}
+	}
+}
+
 // The quarters the picture is turned clockwise, the frontend told when that changes
 static unsigned turnPicture(void) {
 	static const struct OptionChoice choices[] = { { "disabled", 0 }, { "90", 1 }, { "180", 2 }, { "270", 3 } };
@@ -296,10 +320,39 @@ static bool mouseIn(unsigned port) {
 	return isUzebox() && (devices[port] == DEVICE_MOUSE || (devices[port] == DEVICE_AUTO && port == 0 && cart.mouse));
 }
 
+static bool keyboardIn(void) {
+	return isUzebox() && devices[1] == DEVICE_KEYBOARD;
+}
+
+// The keys are asked for each frame; this only has a frontend leave the keyboard to the game
+static void RETRO_CALLCONV keyPressed(bool down, unsigned key, uint32_t character, uint16_t modifiers) {
+	(void) down;
+	(void) key;
+	(void) character;
+	(void) modifiers;
+}
+
+static void readKeyboard(void) {
+	uint8_t held[16] = { 0 };
+	for (unsigned i = 0; uzeKeyboardKeys[i]; i++) {
+		held[i >> 3] |= (uint8_t) ((input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, uzeKeyboardKeys[i]) != 0) << (i & 7));
+	}
+	uzeKeyboardFrame(&uzebox.keyboard, held);
+}
+
 // Before a state is loaded into them, so not left to the next frame
 static void plugIn(void) {
 	for (unsigned port = 0; port < 2 && isUzebox(); port++) {
 		uzeboxPlugMouse(&uzebox, port, mouseIn(port));
+	}
+	static bool told;
+	if (keyboardIn() != told) {
+		told = keyboardIn();
+		struct retro_keyboard_callback keys = { told ? keyPressed : NULL };
+		environ_cb(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, &keys);
+	}
+	if (isUzebox()) {
+		uzeboxPlugKeyboard(&uzebox, told);
 	}
 	describeInputs();
 }
@@ -343,6 +396,7 @@ static void drawArduboy(void) {
 		video[i] = v * (color >> 16) / 255 << 16 | v * (color >> 8 & 255) / 255 << 8 | v * (color & 255) / 255;
 	}
 	drawLight();
+	mirrorPicture(ARDUBOY_WIDTH, ARDUBOY_HEIGHT);
 	video_cb(video, ARDUBOY_WIDTH, ARDUBOY_HEIGHT, ARDUBOY_WIDTH * sizeof(*video));
 }
 
@@ -358,6 +412,7 @@ static void drawUzebox(void) {
 	for (unsigned i = 0; i < UZEBOX_WIDTH * UZEBOX_HEIGHT; i++) {
 		video[i] = uzeboxColors[in[i]];
 	}
+	mirrorPicture(UZEBOX_WIDTH, UZEBOX_HEIGHT);
 	video_cb(video, UZEBOX_WIDTH, UZEBOX_HEIGHT, UZEBOX_WIDTH * sizeof(*video));
 }
 
@@ -423,6 +478,8 @@ void retro_run(void) {
 		for (unsigned port = 0; port < 2; port++) {
 			if (uzebox.moused[port]) {
 				moveMouse(port);
+			} else if (port && uzebox.keyed) {
+				readKeyboard();
 			} else {
 				pads[port] = (uint16_t) padHeld(port);
 			}
@@ -563,11 +620,11 @@ static void describeInputs(void) {
 #define MOUSE(port) CROSS(port), PAD(port, B, "Mouse Left Button"), PAD(port, A, "Mouse Right Button"), \
 	{ port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Mouse X" }, \
 	{ port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Mouse Y" }
-	static struct retro_input_descriptor uze[2][2][32] = {
-		{ { SNES(0), STICK(0), SNES(1), STICK(1) }, { SNES(0), STICK(0), MOUSE(1) } },
-		{ { MOUSE(0), SNES(1), STICK(1) }, { MOUSE(0), MOUSE(1) } },
+	static struct retro_input_descriptor uze[2][3][32] = {
+		{ { SNES(0), STICK(0), SNES(1), STICK(1) }, { SNES(0), STICK(0), MOUSE(1) }, { SNES(0), STICK(0) } },
+		{ { MOUSE(0), SNES(1), STICK(1) }, { MOUSE(0), MOUSE(1) }, { MOUSE(0) } },
 	};
-	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, isUzebox() ? uze[mouseIn(0)][mouseIn(1)] : ard);
+	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, isUzebox() ? uze[mouseIn(0)][keyboardIn() ? 2 : mouseIn(1)] : ard);
 }
 
 // The memory achievements see, at the addresses rcheevos gives it (consoleinfo.c)
@@ -628,9 +685,9 @@ unsigned retro_get_region(void) {
 // A state is a mark and a version, then the machine's struct as it stands
 #define STATE_MARK 0x56415141u  // "AQAV"
 // 1 since 0.1. When a machine's struct changes its number goes up and older states are converted. The Uzebox's 2 has
-// the mice after the machine; its 1 loads with them at rest.
+// the mice after the machine and its 3 the keyboard after them; older ones load with those at rest.
 #define ARDUBOY_STATE 1u
-#define UZEBOX_STATE 2u
+#define UZEBOX_STATE 3u
 
 static void* machineState(size_t* size) {
 	*size = isUzebox() ? uzeboxStateSize(&uzebox) : arduboyStateSize(&arduboy);
@@ -645,27 +702,30 @@ static void stateHeader(uint32_t header[4]) {
 	header[3] = (uint32_t) crc32(0, cart.flash, cart.flashSize);
 }
 
-static size_t miceSize(void) {
-	return isUzebox() ? sizeof(uzebox.mice) : 0;
+_Static_assert(offsetof(struct Uzebox, keyboard) == offsetof(struct Uzebox, mice) + sizeof(uzebox.mice), "saved as one");
+
+// What comes after the machine, in a state of that version
+static size_t portsSize(uint32_t version) {
+	return !isUzebox() || version < 2 ? 0 : sizeof(uzebox.mice) + (version < 3 ? 0 : sizeof(uzebox.keyboard));
 }
 
 size_t retro_serialize_size(void) {
 	size_t size;
 	machineState(&size);
-	return loaded ? 16 + size + miceSize() : 0;
+	return loaded ? 16 + size + portsSize(UZEBOX_STATE) : 0;
 }
 
 bool retro_serialize(void* data, size_t size) {
 	size_t length;
 	const void* const state = machineState(&length);
-	if (!loaded || size < 16 + length + miceSize()) {
+	if (!loaded || size < 16 + length + portsSize(UZEBOX_STATE)) {
 		return false;
 	}
 	uint32_t header[4];
 	stateHeader(header);
 	memcpy(data, header, 16);
 	memcpy((uint8_t*) data + 16, state, length);
-	memcpy((uint8_t*) data + 16 + length, uzebox.mice, miceSize());
+	memcpy((uint8_t*) data + 16 + length, &uzebox.mice, portsSize(UZEBOX_STATE));
 	return true;
 }
 
@@ -677,18 +737,18 @@ bool retro_unserialize(const void* data, size_t size) {
 		return false;
 	}
 	stateHeader(header);
-	bool const older = isUzebox() && !memcmp((const uint8_t*) data + 4, &(uint32_t) { 1 }, 4);
-	header[1] = older ? 1 : header[1];
-	if (memcmp(data, header, 16) || (!older && size < 16 + length + miceSize())) {
+	uint32_t version;
+	memcpy(&version, (const uint8_t*) data + 4, 4);
+	if (isUzebox() && version && version < UZEBOX_STATE) {
+		header[1] = version;
+	}
+	if (memcmp(data, header, 16) || size < 16 + length + portsSize(version)) {
 		return false;
 	}
 	memcpy(state, (const uint8_t*) data + 16, length);
 	if (isUzebox()) {
-		if (older) {
-			memset(uzebox.mice, 0, sizeof(uzebox.mice));
-		} else {
-			memcpy(uzebox.mice, (const uint8_t*) data + 16 + length, sizeof(uzebox.mice));
-		}
+		memset(&uzebox.mice, 0, portsSize(UZEBOX_STATE));
+		memcpy(&uzebox.mice, (const uint8_t*) data + 16 + length, portsSize(version));
 		uzeboxLoaded(&uzebox);
 	} else {
 		arduboyLoaded(&arduboy);

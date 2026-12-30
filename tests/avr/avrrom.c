@@ -4,6 +4,8 @@
 #include "arduboy/arduboy.h"
 #include "uzebox/uzebox.h"
 
+#include "libretro.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +14,7 @@
 // prints the results it left in the EEPROM. 0 when all are 1 and the program reached its end.
 // avrrom uzebox program.bin card.img [after.img]: with that SD card in, and the card as it was left.
 // avrrom light light.bin: the light at each of that program's steps.
+// avrrom keyboard keyboard.bin: keys pressed, and the scan codes that program took.
 // avrrom mouse mouse.bin: that program's results, and what it made of a mouse moved about.
 
 static int lightSteps(const uint8_t* flash) {
@@ -74,6 +77,47 @@ static int mouseSteps(const uint8_t* flash) {
 	return good != 8 || bad || done < 300 || u.s.eeprom[63] != 0xA5;
 }
 
+static void typeKey(struct Uzebox* u, uint8_t held[16], unsigned retrok, bool down) {
+	for (unsigned i = 0; uzeKeyboardKeys[i]; i++) {
+		if (uzeKeyboardKeys[i] == retrok) {
+			held[i >> 3] = (uint8_t) (down ? held[i >> 3] | 1 << (i & 7) : held[i >> 3] & ~(1 << (i & 7)));
+		}
+	}
+	uint16_t const pads[2] = { 0, 0 };
+	for (unsigned i = 0; i < 12; i++) {
+		uzeKeyboardFrame(&u->keyboard, held);
+		uzeboxRun(u, pads);
+	}
+}
+
+// A letter, a shifted one, keys with E0 before them, Pause, and one held until it repeats
+static int keyboardSteps(const uint8_t* flash) {
+	static const uint8_t right[] = {
+		0x1C, 0xF0, 0x1C, 0x12, 0x32, 0xF0, 0x32, 0xF0, 0x12, 0xE0, 0x6B, 0xE0, 0xF0, 0x6B,
+		0xE1, 0x14, 0x77, 0xE1, 0xF0, 0x14, 0xF0, 0x77, 0x83, 0x83, 0x83, 0xF0, 0x83,
+	};
+	static struct Uzebox u;
+	uint8_t held[16] = { 0 };
+	uzeboxInit(&u, flash);
+	uzeboxPlugKeyboard(&u, true);
+	typeKey(&u, held, 0, false);
+	static const struct { unsigned key; bool down; } steps[] = {
+		{ 'a', 1 }, { 'a', 0 }, { RETROK_LSHIFT, 1 }, { 'b', 1 }, { 'b', 0 }, { RETROK_LSHIFT, 0 }, { RETROK_LEFT, 1 }, { RETROK_LEFT, 0 },
+		{ RETROK_PAUSE, 1 }, { RETROK_PAUSE, 0 }, { RETROK_F7, 1 }, { 0, 1 }, { 0, 1 }, { RETROK_F7, 0 },
+	};
+	for (unsigned i = 0; i < sizeof(steps) / sizeof(*steps); i++) {
+		typeKey(&u, held, steps[i].key, steps[i].down);
+	}
+	unsigned const count = u.s.data[0x7FE];
+	bool const good = count == sizeof(right) && !memcmp(u.s.data + 0x800, right, sizeof(right));
+	printf("keyboard: %u codes, %s:", count, good ? "right" : "WRONG");
+	for (unsigned i = 0; i < count; i++) {
+		printf(" %02X", u.s.data[0x800 + i]);
+	}
+	printf("\n");
+	return !good;
+}
+
 int main(int argc, char** argv) {
 	static uint8_t flash[0x10000];
 	memset(flash, 0xFF, sizeof(flash));
@@ -89,6 +133,9 @@ int main(int argc, char** argv) {
 	}
 	if (!strcmp(argv[1], "mouse")) {
 		return mouseSteps(flash);
+	}
+	if (!strcmp(argv[1], "keyboard")) {
+		return keyboardSteps(flash);
 	}
 	const uint8_t* eeprom;
 	if (ardu) {

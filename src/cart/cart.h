@@ -31,7 +31,8 @@ struct Cart {
 	size_t cardSize;
 	uint32_t cardSectors;            // the whole card's
 	bool mouse;                      // the .uze header asks for a mouse
-	uint8_t turns;                   // and for the screen to be turned, in quarters clockwise
+	uint8_t turns;                   // and for the screen to be turned, in quarters clockwise,
+	uint8_t mirror;                  // and mirrored: 1 left to right, 2 top to bottom
 };
 
 // Reads a game: Intel HEX (.hex), an .arduboy package, a .uze, or a .zip holding any of them. wanted is

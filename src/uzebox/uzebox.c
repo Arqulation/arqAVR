@@ -236,6 +236,9 @@ static void portA(struct Uzebox* u, uint8_t v) {
 	uint8_t const was = d[PORTA];
 	d[PORTA] = v;
 	// PA2 latches the pads' buttons, PA3's rise moves each to its next
+	if (u->keyed) {
+		uzeKeyboardLines(&u->keyboard, was & 8, v & 4, v & 8);
+	}
 	for (unsigned i = 0; i < 2; i++) {
 		if (u->moused[i]) {
 			snesMouseLines(&u->mice[i], was & 4, v & 4, v & 8 && !(was & 8));
@@ -295,7 +298,8 @@ static uint8_t ioRead(struct Uzebox* u, uint16_t at) {
 	switch (at) {
 	case PINA: case PINB: case PINC: case PIND: {
 		// A pad pulls its line low for a button that is down
-		uint32_t const pad1 = u->moused[0] ? u->mice[0].bits : u->s.pads[0], pad2 = u->moused[1] ? u->mice[1].bits : u->s.pads[1];
+		uint32_t const pad1 = u->moused[0] ? u->mice[0].bits : u->s.pads[0],
+			pad2 = u->keyed ? !uzeKeyboardLine(&u->keyboard) : u->moused[1] ? u->mice[1].bits : u->s.pads[1];
 		uint8_t const in = at == PINA ? (uint8_t) ~((pad1 & 1) | (pad2 & 1) << 1) : 0xFF;
 		return (uint8_t) ((d[at + 2] & d[at + 1]) | (in & ~d[at + 1]));
 	}
@@ -525,6 +529,13 @@ void uzeboxPlugMouse(struct Uzebox* u, unsigned port, bool mouse) {
 	}
 }
 
+void uzeboxPlugKeyboard(struct Uzebox* u, bool keyboard) {
+	if (keyboard != u->keyed) {
+		u->keyed = keyboard;
+		memset(&u->keyboard, 0, sizeof(u->keyboard));
+	}
+}
+
 void uzeboxReset(struct Uzebox* u) {
 	chipReset(u, 2);
 }
@@ -567,6 +578,7 @@ void uzeboxLoaded(struct Uzebox* u) {
 	avrLoaded(&s->cpu);
 	snesMouseLoaded(&u->mice[0]);
 	snesMouseLoaded(&u->mice[1]);
+	uzeKeyboardLoaded(&u->keyboard);
 	uint64_t const now = s->cpu.cycles;
 	s->frameStart = now;
 	s->soundTo = now;

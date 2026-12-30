@@ -257,6 +257,7 @@ static bool readUze(struct Cart* cart, const uint8_t* data, size_t size, const c
 	cart->programEnd = program;
 	cart->mouse = data[0x193] & 1;
 	cart->turns = data[0x194] & 1 ? 1 : data[0x194] & 2 ? 2 : data[0x194] & 4 ? 3 : 0;
+	cart->mirror = data[0x194] >> 3 & 3;
 	return true;
 }
 
