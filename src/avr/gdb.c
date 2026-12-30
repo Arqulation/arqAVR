@@ -13,6 +13,9 @@ void gdbClose(void) { }
 bool gdbIsOpen(void) {
 	return false;
 }
+unsigned gdbMilliseconds(void) {
+	return 0;
+}
 bool gdbAttached(void) {
 	return false;
 }
@@ -386,7 +389,7 @@ static void readPackets(const struct GdbTarget* t) {
 	}
 }
 
-static unsigned milliseconds(void) {
+unsigned gdbMilliseconds(void) {
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	return (unsigned) now.tv_sec * 1000u + (unsigned) (now.tv_nsec / 1000000);
@@ -414,10 +417,10 @@ void gdbServe(const struct GdbTarget* t, unsigned wait) {
 		letGo(t);
 		t->debug->stopped = true;
 	}
-	unsigned const start = milliseconds();
+	unsigned const start = gdbMilliseconds();
 	for (;;) {
 		gdbTell(t);
-		unsigned const gone = milliseconds() - start;
+		unsigned const gone = gdbMilliseconds() - start;
 		struct pollfd ready = { client, POLLIN, 0 };
 		if (poll(&ready, 1, t->debug->stopped && gone < wait ? (int) (wait - gone) : 0) <= 0) {
 			return;

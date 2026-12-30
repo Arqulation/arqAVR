@@ -18,7 +18,6 @@
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
-#include <time.h>
 #include <zlib.h>
 
 // The libretro core: the Arduboy and the Uzebox. The game's file says which it is for (cart.h). The
@@ -558,13 +557,11 @@ static void debugOption(void) {
 // Runs the frame, or what of it a debugger lets it. False when the frame isn't over: it goes on in the next call.
 static bool runFrame(const uint16_t pads[2]) {
 	struct GdbTarget const target = debugTarget();
-	struct timespec start, now;
-	timespec_get(&start, TIME_UTC);
+	unsigned const start = gdbIsOpen() ? gdbMilliseconds() : 0;
 	for (;;) {
-		timespec_get(&now, TIME_UTC);
-		int64_t const gone = (now.tv_sec - start.tv_sec) * 1000 + (now.tv_nsec - start.tv_nsec) / 1000000;
 		if (gdbIsOpen()) {
-			gdbServe(&target, gone >= 0 && gone < 12 ? (unsigned) (12 - gone) : 0);
+			unsigned const gone = gdbMilliseconds() - start;
+			gdbServe(&target, gone < 12 ? 12 - gone : 0);
 			arduboy.debug = uzebox.debug = gdbAttached() ? &debug : NULL;
 			if (gdbAttached() && debug.stopped) {
 				return false;

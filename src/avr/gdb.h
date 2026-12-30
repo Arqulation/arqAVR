@@ -26,6 +26,8 @@ struct GdbTarget {
 bool gdbOpen(int port);
 void gdbClose(void);
 bool gdbIsOpen(void);
+// A clock that only goes forward
+unsigned gdbMilliseconds(void);
 // Whether a debugger is connected; one that connects stops the program
 bool gdbAttached(void);
 // Does what a debugger asked. While the program is stopped it waits up to that many milliseconds for more.
