@@ -82,8 +82,9 @@ A release's files are built the same way when it is published (release.yml). A t
 systems' pictures on an x86-64 mini PC and a Retroid Pocket 5, in the app and in RetroArch. On an RK3566 the core runs in
 RetroArch and the app runs, both without a screen: its graphics driver crashes on a hidden desktop, with RetroArch's own menu
 too. The app, drawing in software, makes 66 frames a second there with a Uzebox game and 102 with an Arduboy one. The APK
-hasn't been tried. When a save has changed, the app writes it as the game runs, every 300 frames, and waits for the card:
-86 ms with nothing else running, and once 20 seconds while other programs were using the same device.
+hasn't been tried. A changed save is
+written in the background, looked for every 300 frames: that frame took 86 ms on the RK3566 before, once 20 seconds with other
+programs using the device, and now 15 ms even when the card takes 3 seconds.
 
 An achievement was earned in a real session: on a Retroid Pocket 5, the app signed in, the server knew the Uzebox game by its hash, and
 ordinary button presses earned its first achievement in softcore. The server doesn't know this emulator yet, so it gives no hardcore unlocks.
