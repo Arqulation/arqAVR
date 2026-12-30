@@ -15,6 +15,17 @@ on the card, under 8.3 names. A game that keeps its files inside its own `.uze` 
 author gave it. Or put an image of a whole card (256 KiB to 1 GiB) beside the game, `game.img` for `game.uze`.
 Neither is ever written to: what a game writes is kept in its save, up to 128 KiB.
 
+It comes with no games. The [releases](https://github.com/Arqulation/arqAVR/releases) have the core and the app for x86-64 and
+64-bit ARM Linux, and the app for Android.
+
+Known gaps:
+
+- The colors, the display's rate and the sound follow the data sheets and schematics; none was compared with a real console.
+- Files beside a game in a `.7z` aren't put on the Uzebox's SD card. Those in a `.zip` are.
+- RetroAchievements' Hardcore mode isn't open to arqAVR yet, so achievements are earned in softcore.
+
+To build it:
+
     git submodule update --init
     cmake -B build && make -C build -j2
 
