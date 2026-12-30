@@ -86,7 +86,7 @@ machines.
 
 Each night that main has changed, GitHub builds the cores, AppImages and APK (.github/workflows/nightly.yml).
 
-A release's files are built the same way when it is published (release.yml). A trial build's AppImages and cores show both
+0.1, the first release, came out on 2026-12-30. A release's files are built the same way when it is published (release.yml). A trial build's AppImages and cores show both
 systems' pictures on an x86-64 mini PC and a Retroid Pocket 5, in the app and in RetroArch. On an RK3566 the core runs in
 RetroArch and the app runs, both without a screen: its graphics driver crashes on a hidden desktop, with RetroArch's own menu
 too. The app, drawing in software, makes 66 frames a second there with a Uzebox game and 102 with an Arduboy one. The APK
@@ -97,7 +97,7 @@ programs using the device, and now 15 ms even when the card takes 3 seconds.
 An achievement was earned in a real session: on a Retroid Pocket 5, the app signed in, the server knew the Uzebox game by its hash, and
 ordinary button presses earned its first achievement in softcore. The server doesn't know this emulator yet, so it gives no hardcore unlocks.
 
-Beside its sibling emulators it still lacks: a first release, and two
+Beside its sibling emulators it still lacks two
 players on one link (neither console has a common link cable). It has cheats, soft patches, screen colors and the
 left stick as the D-pad as they do.
 
