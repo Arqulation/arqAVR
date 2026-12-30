@@ -15,6 +15,7 @@
 // avrrom uzebox program.bin card.img [after.img]: with that SD card in, and the card as it was left.
 // avrrom light light.bin: the light at each of that program's steps.
 // avrrom keyboard keyboard.bin: keys pressed, and the scan codes that program took.
+// avrrom link link.bin: two linked Arduboys, and the status codes each saw.
 // avrrom mouse mouse.bin: that program's results, and what it made of a mouse moved about.
 
 static int lightSteps(const uint8_t* flash) {
@@ -77,6 +78,36 @@ static int mouseSteps(const uint8_t* flash) {
 	return good != 8 || bad || done < 300 || u.s.eeprom[63] != 0xA5;
 }
 
+// Two linked, the first the master
+static int linkSteps(const uint8_t* flash) {
+	static const uint8_t codes[2][16] = {
+		{ 14, 0x08, 0x18, 0x28, 0x28, 0x10, 0x40, 0x50, 0x50, 0x58, 0x08, 0x20, 0x08, 0x18, 0x28 },
+		{ 11, 0x60, 0x80, 0x80, 0xA0, 0xA8, 0xB8, 0xB8, 0xC0, 0x70, 0x90, 0xA0 },
+	};
+	static const uint8_t bytes[2][3] = { { 0x40, 0x41, 0x42 }, { 0x11, 0x22, 0x77 } };
+	static struct Arduboy a[2];
+	int bad = 0;
+	for (unsigned master = 0; master < 2; master++) {
+		arduboyInit(&a[0], flash);
+		arduboyInit(&a[1], flash);
+		arduboyLink(&a[0], &a[1]);
+		for (unsigned i = 0; i < 4; i++) {
+			arduboyRunLinked(&a[0], &a[1], master ? 0 : ARDUBOY_A, master ? ARDUBOY_A : 0);
+		}
+		for (unsigned i = 0; i < 2; i++) {
+			const uint8_t* const d = a[i ^ master].s.data;
+			bool const good = d[0x1FE] == codes[i][0] && !memcmp(d + 0x200, codes[i] + 1, codes[i][0]) && d[0x1FF] == 3 && !memcmp(d + 0x300, bytes[i], 3);
+			printf("link: %s %s:", i ? "the other" : "the master", good ? "right" : "WRONG");
+			for (unsigned k = 0; k < d[0x1FE] && k < 40; k++) {
+				printf(" %02X", d[0x200 + k]);
+			}
+			printf(", %u bytes %02X %02X %02X\n", d[0x1FF], d[0x300], d[0x301], d[0x302]);
+			bad += !good;
+		}
+	}
+	return bad != 0;
+}
+
 static void typeKey(struct Uzebox* u, uint8_t held[16], unsigned retrok, bool down) {
 	for (unsigned i = 0; uzeKeyboardKeys[i]; i++) {
 		if (uzeKeyboardKeys[i] == retrok) {
@@ -133,6 +164,9 @@ int main(int argc, char** argv) {
 	}
 	if (!strcmp(argv[1], "mouse")) {
 		return mouseSteps(flash);
+	}
+	if (!strcmp(argv[1], "link")) {
+		return linkSteps(flash);
 	}
 	if (!strcmp(argv[1], "keyboard")) {
 		return keyboardSteps(flash);

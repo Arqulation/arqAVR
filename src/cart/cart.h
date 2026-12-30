@@ -30,6 +30,7 @@ struct Cart {
 	uint8_t* card;                   // the start of the Uzebox's SD card, zeros after it; NULL without
 	size_t cardSize;
 	uint32_t cardSectors;            // the whole card's
+	bool mini;                       // the build is the Arduboy Mini's
 	bool mouse;                      // the .uze header asks for a mouse
 	uint8_t turns;                   // and for the screen to be turned, in quarters clockwise,
 	uint8_t mirror;                  // and mirrored: 1 left to right, 2 top to bottom
@@ -38,6 +39,8 @@ struct Cart {
 // Reads a game: Intel HEX (.hex), an .arduboy package, a .uze, or a .zip holding any of them. wanted is
 // the name of the file in the .zip to take, NULL for the first game in it. False when it isn't one or is
 // damaged, with why in *error and nothing left allocated.
+// Whether a package's build for the Arduboy Mini is taken first from now on, else last of those named
+void cartPreferMini(bool mini);
 bool cartLoad(struct Cart* cart, const uint8_t* data, size_t size, const char* wanted, const char** error);
 // Gives a loaded Arduboy game the FX data kept beside it; the bytes are copied.
 bool cartGiveFx(struct Cart* cart, const uint8_t* data, size_t size);

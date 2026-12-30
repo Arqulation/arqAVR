@@ -12,6 +12,8 @@
 
 static unsigned checks, bad;
 
+static enum ScreenChip chip = SCREEN_SSD1306;
+
 static void check(bool good, const char* what) {
 	checks++;
 	if (!good) {
@@ -22,7 +24,7 @@ static void check(bool good, const char* what) {
 
 static void send(struct Ssd1306* d, const uint8_t* bytes, unsigned n) {
 	for (unsigned i = 0; i < n; i++) {
-		ssdCommand(d, bytes[i]);
+		ssdCommand(d, chip, bytes[i]);
 	}
 }
 #define SEND(d, ...) send(d, (const uint8_t[]) { __VA_ARGS__ }, sizeof((const uint8_t[]) { __VA_ARGS__ }))
@@ -32,7 +34,7 @@ static uint64_t scans(struct Ssd1306* d, unsigned n) {
 	uint64_t const start = d->next;
 	while (n--) {
 		do {
-			ssdRun(d, d->next, HZ);
+			ssdRun(d, chip, d->next, HZ);
 		} while (d->row);
 	}
 	return d->next - start;
@@ -47,7 +49,7 @@ static bool lit(const struct Ssd1306* d, unsigned com, unsigned segment) {
 int main(void) {
 	static struct Ssd1306 d;
 	static uint8_t out[64][128];
-	ssdReset(&d);
+	ssdReset(&d, chip);
 	d.next = 0;
 	SEND(&d, 0xAF);
 	// After reset: 370 kHz over 1 * 54 * 64, so a scan is 149449 cycles of 16 MHz; a row's part is dropped
@@ -107,7 +109,7 @@ int main(void) {
 	memset(d.ram, 0, sizeof(d.ram));
 	for (unsigned i = 0; i < 16; i++) {
 		d.ram[0][5] = i % 4 == 0;
-		ssdRun(&d, d.next, HZ);  // a row of the next scan too, for the rows' ages to differ
+		ssdRun(&d, chip, d.next, HZ);  // a row of the next scan too, for the rows' ages to differ
 		scans(&d, 1);
 		if (i >= 8) {
 			ssdPicture(&d, 4, out);
@@ -147,6 +149,48 @@ int main(void) {
 	scans(&d, 8);
 	ssdPicture(&d, 8, out);
 	check(out[0][0] == 0, "off");
+
+	// The SH1106: 104 frames a second as reset leaves it, 5% faster a step; its 132 columns begin two before the
+	// panel, stop at the last, and what sets another way of addressing does nothing
+	chip = SCREEN_SH1106;
+	memset(&d, 0, sizeof(d));
+	ssdReset(&d, chip);
+	SEND(&d, 0xAF);
+	uint64_t const sino = scans(&d, 1);
+	check(sino > 153600 - 64 && sino <= 153600, "the SH1106's scan");
+	SEND(&d, 0xD5, 0x90);
+	uint64_t const faster = scans(&d, 1);
+	check(faster > 128000 - 64 && faster <= 128000, "and 20% faster");
+	SEND(&d, 0x20, 0x00, 0xB3, 0x02, 0x10);
+	ssdData(&d, chip, 1);
+	check(lit(&d, 24, 0), "its third column is the panel's first");
+	SEND(&d, 0x01, 0x18);
+	ssdData(&d, chip, 1);
+	ssdData(&d, chip, 1);
+	ssdData(&d, chip, 1);
+	ssdData(&d, chip, 1);
+	check(d.column == 131 && lit(&d, 24, 127) && !lit(&d, 24, 126) && !lit(&d, 32, 0), "the last column ends a page");
+	SEND(&d, 0xA1, 0x02, 0x10);
+	ssdData(&d, chip, 2);
+	check(lit(&d, 25, 127), "the columns the other way round");
+	SEND(&d, 0xAD, 0x8B, 0x33, 0xA5);
+	check(lit(&d, 9, 9), "its converter's command takes a byte");
+
+	// The SSD1309: 450 kHz over 69 clocks a row as reset leaves it; scrolling by a column at once
+	chip = SCREEN_SSD1309;
+	memset(&d, 0, sizeof(d));
+	ssdReset(&d, chip);
+	SEND(&d, 0xAF);
+	uint64_t const nine = scans(&d, 1);
+	check(nine > 157013 - 64 && nine <= 157013, "the SSD1309's scan");
+	SEND(&d, 0xFD, 0x12, 0x23, 0x00, 0xDC, 0x00);
+	ssdData(&d, chip, 1);
+	SEND(&d, 0x2C, 0, 0, 1, 7, 0, 0, 127);
+	check(!lit(&d, 0, 0) && lit(&d, 0, 1), "a column to the right");
+	SEND(&d, 0x2D, 0, 0, 1, 7, 0, 0, 127);
+	check(lit(&d, 0, 0) && !lit(&d, 0, 1), "and back");
+	SEND(&d, 0x26, 0, 0, 7, 7, 0, 0, 127, 0xA5);
+	check(lit(&d, 9, 9), "a scroll's setting takes seven bytes");
 	printf("ssdtest: %u checks, %u wrong\n", checks, bad);
 	return bad != 0;
 }

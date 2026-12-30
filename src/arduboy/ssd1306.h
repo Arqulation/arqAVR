@@ -7,7 +7,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// Solomon Systech's SSD1306, the 128x64 one-bit display controller, by its data sheet (Rev 1.1).
+// Solomon Systech's SSD1306, the 128x64 one-bit display controller, by its data sheet (Rev 1.1), and two others that
+// home-made Arduboys have in its place: Solomon Systech's SSD1309 (Rev 1.1) and Sino Wealth's SH1106 (V2.3). The
+// SH1106's RAM is 132 columns wide, of which a 128-dot panel shows the middle, and it is addressed by page only.
+enum ScreenChip { SCREEN_SSD1306, SCREEN_SSD1309, SCREEN_SH1106 };
 
 // The panel is driven a row at a time, each with what the RAM holds then, so a picture that changes faster
 // than the eye follows is seen as greys. The rows driven lately are kept for that.
@@ -32,11 +35,11 @@ struct Ssd1306 {
 	uint8_t light[SSD1306_SCANS][64];      // and the contrast each row was driven with
 };
 
-void ssdReset(struct Ssd1306* d);
+void ssdReset(struct Ssd1306* d, enum ScreenChip chip);
 // Drives the rows due before now, a cycle of a clock of hz. To be called before anything is sent.
-void ssdRun(struct Ssd1306* d, uint64_t now, uint32_t hz);
-void ssdCommand(struct Ssd1306* d, uint8_t v);
-void ssdData(struct Ssd1306* d, uint8_t v);
+void ssdRun(struct Ssd1306* d, enum ScreenChip chip, uint64_t now, uint32_t hz);
+void ssdCommand(struct Ssd1306* d, enum ScreenChip chip, uint8_t v);
+void ssdData(struct Ssd1306* d, enum ScreenChip chip, uint8_t v);
 // The picture, a byte for each dot from black to white, as a screen's levels (gamma 2.2). White is a dot lit
 // at contrast CFh, which the Arduboy's library sets, or above. COM0 and SEG0 are at the panel's lower right,
 // as the Arduboy has it. With blend 0 it is what the RAM holds; else each dot's mean light over the last blend
@@ -48,6 +51,6 @@ unsigned ssdFlicker(const struct Ssd1306* d);
 // first.
 unsigned ssdAutoBlend(const struct Ssd1306* d, uint8_t* score);
 // A loaded state's fields brought into the range the chip can hold
-void ssdLoaded(struct Ssd1306* d, uint64_t now);
+void ssdLoaded(struct Ssd1306* d, enum ScreenChip chip, uint64_t now);
 
 #endif

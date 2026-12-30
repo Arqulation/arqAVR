@@ -371,6 +371,8 @@ static uint8_t* packageFile(const struct Zip* z, const char* build, const char* 
 	return data;
 }
 
+static bool miniFirst;
+
 static bool readPackage(struct Cart* cart, const struct Zip* z, const struct Member* info, const char** error) {
 	char* const json = (char*) zipRead(z, info);
 	if (!json) {
@@ -378,7 +380,7 @@ static bool readPackage(struct Cart* cart, const struct Zip* z, const struct Mem
 		return false;
 	}
 	// The build for the FX, which has everything the first Arduboy has, then the first Arduboy's, then
-	// whatever is first. The Mini's and the homemade boards' have the buttons or display on other pins.
+	// whatever is first. The Mini's before all of them for a link: the others' FX flash is on one of its pins.
 	const char* best = NULL;
 	int bestRank = 0;
 	const char* p = jsonField(json, "binaries");
@@ -386,10 +388,12 @@ static bool readPackage(struct Cart* cart, const struct Zip* z, const struct Mem
 		for (p = jsonSpace(p + 1); *p == '{';) {
 			char device[64] = "";
 			jsonString(p, "device", device, sizeof(device));
-			int const rank = !strcasecmp(device, "ArduboyFX") ? 3 : !strcasecmp(device, "Arduboy") ? 2 : 1;
+			bool const mini = !strcasecmp(device, "ArduboyMini");
+			int const rank = mini && miniFirst ? 4 : !strcasecmp(device, "ArduboyFX") ? 3 : !strcasecmp(device, "Arduboy") ? 2 : 1;
 			if (rank > bestRank) {
 				best = p;
 				bestRank = rank;
+				cart->mini = mini;
 			}
 			p = jsonSpace(jsonSkip(p));
 			if (*p == ',') {
@@ -505,6 +509,10 @@ static bool readAny(struct Cart* cart, const uint8_t* data, size_t size, const c
 	}
 	*error = "it isn't a .hex, .arduboy or .uze game";
 	return false;
+}
+
+void cartPreferMini(bool mini) {
+	miniFirst = mini;
 }
 
 bool cartLoad(struct Cart* cart, const uint8_t* data, size_t size, const char* wanted, const char** error) {

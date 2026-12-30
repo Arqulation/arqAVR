@@ -9,7 +9,7 @@
 
 // The reset values are the data sheet's, section 10.1; the RAM keeps what it had,
 // and what was driven stays driven.
-void ssdReset(struct Ssd1306* d) {
+void ssdReset(struct Ssd1306* d, enum ScreenChip chip) {
 	struct Ssd1306 const was = *d;
 	memset(d, 0, sizeof(*d));
 	memcpy(d->ram, was.ram, sizeof(d->ram));
@@ -23,12 +23,32 @@ void ssdReset(struct Ssd1306* d) {
 	d->columnEnd = 127;
 	d->pageEnd = 7;
 	d->multiplex = 63;
-	d->contrast = 0x7F;
-	d->clock = 0x80;
+	d->contrast = chip == SCREEN_SH1106 ? 0x80 : 0x7F;
+	d->clock = chip == SCREEN_SSD1306 ? 0x80 : chip == SCREEN_SSD1309 ? 0x70 : 0x50;
 	d->precharge = 0x22;
 }
 
-static uint8_t arguments(uint8_t command) {
+static uint8_t arguments(uint8_t command, enum ScreenChip chip) {
+	if (chip == SCREEN_SH1106) {
+		switch (command) {
+		case 0x81: case 0xA8: case 0xAD: case 0xD3: case 0xD5: case 0xD9: case 0xDA: case 0xDB:
+			return 1;
+		default:
+			return 0;
+		}
+	}
+	if (chip == SCREEN_SSD1309) {
+		switch (command) {
+		case 0x23: case 0xDC: case 0xFD:
+			return 1;
+		case 0x26: case 0x27: case 0x29: case 0x2A: case 0x2C: case 0x2D:
+			return 7;
+		case 0x8D:
+			return 0;
+		default:
+			break;
+		}
+	}
 	switch (command) {
 	case 0x20: case 0x81: case 0x8D: case 0xA8: case 0xD3: case 0xD5: case 0xD9: case 0xDA: case 0xDB:
 		return 1;
@@ -75,19 +95,23 @@ static void drive(struct Ssd1306* d, unsigned com) {
 	}
 }
 
-static void scrollStep(struct Ssd1306* d) {
-	for (unsigned page = d->scrollFirst; page <= d->scrollLast; page++) {
+static void scrollPages(struct Ssd1306* d, unsigned first, unsigned last) {
+	for (unsigned page = first; page <= last; page++) {
 		uint8_t* const p = d->ram[page];
 		if (d->scrollColumns > 0) {
-			uint8_t const last = p[127];
+			uint8_t const end = p[127];
 			memmove(p + 1, p, 127);
-			p[0] = last;
+			p[0] = end;
 		} else {
-			uint8_t const first = p[0];
+			uint8_t const end = p[0];
 			memmove(p, p + 1, 127);
-			p[127] = first;
+			p[127] = end;
 		}
 	}
+}
+
+static void scrollStep(struct Ssd1306* d) {
+	scrollPages(d, d->scrollFirst, d->scrollLast);
 	d->scrolled = d->areaRows ? (uint8_t) ((d->scrolled + d->scrollRows) % d->areaRows) : 0;
 }
 
@@ -95,17 +119,26 @@ static void scrollStep(struct Ssd1306* d) {
 // more is faster. For 15, owners' measurements: three Arduboys at 134.7 to 138.3 refreshes a second (569 to
 // 584 kHz, if at the usual precharge), another's at 165 to 170 with a short one (560 to 577). The rest is a
 // line through both.
-static uint32_t oscillator(uint8_t setting) {
+static uint32_t oscillator(uint8_t setting, enum ScreenChip chip) {
+	if (chip == SCREEN_SH1106) {
+		// The data sheet has all of its settings: 360 kHz at 5, and 5% for each step from there
+		return (uint32_t) (360000 + (setting - 5) * 18000);
+	}
+	if (chip == SCREEN_SSD1309) {
+		// 450 kHz for its reset setting, 7; the steps are taken to be as the SSD1306's
+		return (uint32_t) (450000 + (setting - 7) * 34700);
+	}
 	return (uint32_t) (370000 + (setting - 8) * 200000 / 7);
 }
 
-void ssdRun(struct Ssd1306* d, uint64_t now, uint32_t hz) {
+void ssdRun(struct Ssd1306* d, enum ScreenChip chip, uint64_t now, uint32_t hz) {
 	if (now < d->next) {
 		return;
 	}
-	// Section 8.3: a row is phase 1, phase 2 and a pulse of 50 clocks
-	unsigned const clocks = ((d->clock & 15) + 1u) * ((d->precharge & 15) + (d->precharge >> 4) + 50u);
-	uint32_t const cycles = (uint32_t) ((uint64_t) hz * clocks / oscillator(d->clock >> 4));
+	// Section 8.3: a row is phase 1, phase 2 and a pulse of 50 clocks, or the SSD1309's 65. The SH1106's data sheet has
+	// 104 frames a second at 360 kHz, so 50 too.
+	unsigned const clocks = ((d->clock & 15) + 1u) * ((d->precharge & 15) + (d->precharge >> 4) + (chip == SCREEN_SSD1309 ? 65u : 50u));
+	uint32_t const cycles = (uint32_t) ((uint64_t) hz * clocks / oscillator(d->clock >> 4, chip));
 	static const uint16_t every[8] = { 5, 64, 128, 256, 3, 4, 25, 2 };
 	while (d->next <= now) {
 		drive(d, d->row);
@@ -125,12 +158,16 @@ void ssdRun(struct Ssd1306* d, uint64_t now, uint32_t hz) {
 	}
 }
 
-static void act(struct Ssd1306* d, uint8_t c) {
+static void act(struct Ssd1306* d, enum ScreenChip chip, uint8_t c) {
 	const uint8_t* const a = d->args;
+	if (chip == SCREEN_SH1106 && c >= 0x20 && c < 0x40) {
+		return;  // it neither scrolls nor has other ways of addressing; 30h to 33h are its pump's voltage
+	}
 	if (c < 0x10) {
-		d->column = (d->column & 0x70) | c;
+		d->column = (d->column & 0xF0) | c;
 	} else if (c < 0x20) {
-		d->column = (uint8_t) ((d->column & 15) | (c & 7) << 4);
+		d->column = (uint8_t) ((d->column & 15) | (c & (chip == SCREEN_SH1106 ? 15 : 7)) << 4);
+		d->column = d->column > 131 ? 131 : d->column;
 	} else if (c >= 0x40 && c < 0x80) {
 		d->startLine = c & 63;
 	} else if (c >= 0xB0 && c < 0xB8) {
@@ -157,6 +194,11 @@ static void act(struct Ssd1306* d, uint8_t c) {
 			d->scrollLast = a[3] & 7;
 			d->scrollRows = c >= 0x29 ? a[4] & 63 : 0;
 			break;
+		case 0x2C: case 0x2D:
+			// The SSD1309's: a column at once
+			d->scrollColumns = c == 0x2C ? 1 : -1;
+			scrollPages(d, a[1] & 7, a[3] & 7);
+			break;
 		case 0x2E: case 0x2F:
 			// Stopped, the rows are back in their places: the data sheet has the RAM rewritten then
 			d->scrolling = c & 1;
@@ -182,21 +224,31 @@ static void act(struct Ssd1306* d, uint8_t c) {
 	}
 }
 
-void ssdCommand(struct Ssd1306* d, uint8_t v) {
+void ssdCommand(struct Ssd1306* d, enum ScreenChip chip, uint8_t v) {
 	if (!d->need) {
 		d->command = v;
-		d->need = arguments(v);
+		d->need = arguments(v, chip);
 		d->got = 0;
 	} else {
-		d->args[d->got++] = v;
+		// Nothing here looks at a seventh
+		d->args[d->got < 6 ? d->got++ : 5] = v;
 		d->need--;
 	}
 	if (!d->need) {
-		act(d, d->command);
+		act(d, chip, d->command);
 	}
 }
 
-void ssdData(struct Ssd1306* d, uint8_t v) {
+void ssdData(struct Ssd1306* d, enum ScreenChip chip, uint8_t v) {
+	if (chip == SCREEN_SH1106) {
+		// Two columns at each side are on no panel, and the count stops at the last
+		unsigned const x = (d->remapColumns ? 131u - d->column : d->column) - 2u;
+		if (x < 128) {
+			d->ram[d->page][x] = v;
+		}
+		d->column += d->column < 131;
+		return;
+	}
 	// The column's remapping is made as the data is written: what is there already stays
 	d->ram[d->page][d->remapColumns ? 127 - d->column : d->column] = v;
 	bool const lastColumn = d->column == d->columnEnd, lastPage = d->page == d->pageEnd;
@@ -296,8 +348,8 @@ unsigned ssdAutoBlend(const struct Ssd1306* d, uint8_t* score) {
 	return blend ? 4 : 0;
 }
 
-void ssdLoaded(struct Ssd1306* d, uint64_t now) {
-	d->column &= 127;
+void ssdLoaded(struct Ssd1306* d, enum ScreenChip chip, uint64_t now) {
+	d->column = chip != SCREEN_SH1106 ? d->column & 127 : d->column > 131 ? 131 : d->column;
 	d->columnStart &= 127;
 	d->columnEnd &= 127;
 	d->page &= 7;
@@ -324,7 +376,7 @@ void ssdLoaded(struct Ssd1306* d, uint64_t now) {
 		d->next = now;
 	}
 	d->addressing = d->addressing > 2 ? 2 : d->addressing;
-	if (d->need && (d->got >= 6 || d->need > 6 - d->got)) {
+	if (d->got > 6 || d->need + d->got > 7) {
 		d->need = d->got = 0;
 	}
 }

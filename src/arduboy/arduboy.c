@@ -10,11 +10,11 @@
 
 // The ATmega32U4's registers, by data address (data sheet, section 31)
 enum {
-	PINB = 0x23, DDRB = 0x24, PORTB = 0x25, PINC = 0x26, DDRC = 0x27, PORTC = 0x28, PIND = 0x29, DDRD = 0x2A, PORTD = 0x2B, PINE = 0x2C, PINF = 0x2F, DDRF = 0x30, PORTF = 0x31,
+	PINB = 0x23, DDRB = 0x24, PORTB = 0x25, PINC = 0x26, DDRC = 0x27, PORTC = 0x28, PIND = 0x29, DDRD = 0x2A, PORTD = 0x2B, PINE = 0x2C, DDRE = 0x2D, PORTE = 0x2E, PINF = 0x2F, DDRF = 0x30, PORTF = 0x31,
 	TIFR0 = 0x35, TIFR1 = 0x36, TIFR3 = 0x38, TIFR4 = 0x39, PCIFR = 0x3B, EIFR = 0x3C, EIMSK = 0x3D, EECR = 0x3F, EEDR = 0x40, EEARL = 0x41,
 	EEARH = 0x42, GTCCR = 0x43, TCCR0A = 0x44, TCCR0B = 0x45, TCNT0 = 0x46, OCR0A = 0x47, OCR0B = 0x48, PLLCSR = 0x49, SPCR = 0x4C, SPSR = 0x4D,
 	SPDR = 0x4E, PLLFRQ = 0x52, SMCR = 0x53, MCUSR = 0x54, WDTCSR = 0x60, PCICR = 0x68, EICRB = 0x6A, PCMSK0 = 0x6B, TIMSK0 = 0x6E, TIMSK1 = 0x6F,
-	TIMSK3 = 0x71, TIMSK4 = 0x72, ADCL = 0x78, ADCH = 0x79, ADCSRA = 0x7A, ADMUX = 0x7C, TCCR1A = 0x80, TCCR3A = 0x90, TWSR = 0xB9, TWCR = 0xBC,
+	TIMSK3 = 0x71, TIMSK4 = 0x72, ADCL = 0x78, ADCH = 0x79, ADCSRA = 0x7A, ADMUX = 0x7C, TCCR1A = 0x80, TCCR3A = 0x90, TWBR = 0xB8, TWSR = 0xB9, TWCR = 0xBC,
 	TCNT4 = 0xBE, TC4H = 0xBF, TCCR4A = 0xC0, TCCR4B = 0xC1, TCCR4D = 0xC3, TCCR4E = 0xC4, UCSR1A = 0xC8, OCR4A = 0xCF, OCR4C = 0xD1, OCR4D = 0xD2,
 };
 
@@ -101,6 +101,7 @@ static void schedule(struct Arduboy* a) {
 	const uint8_t* const d = s->data;
 	uint64_t const now = s->cpu.cycles;
 	uint64_t next = s->frameStart + ARDUBOY_FRAME, irq = 0;
+	next = a->stopAt < next ? a->stopAt : next;
 #define LINE(on, vector) irq |= (uint64_t) ((on) != 0) << (vector)
 #define SOON(cycle) do { uint64_t const c = (cycle); next = c < next ? c : next; } while (0)
 	unsigned const zero = s->timers[ARDUBOY_T0].flags & s->timers[ARDUBOY_T0].mask;
@@ -128,6 +129,9 @@ static void schedule(struct Arduboy* a) {
 		if (s->rom.done > now) {
 			SOON(s->rom.done);
 		}
+	}
+	if (a->other) {
+		SOON(a->twi.done);
 	}
 	SOON(s->adcDone);
 	LINE((d[ADCSRA] & 0x18) == 0x18, VECTOR_ADC);
@@ -259,11 +263,11 @@ static void spiSend(struct Arduboy* a, uint8_t v) {
 			a->s.kit = lines == 0x40;
 			pinsNow(a, now);
 		}
-		ssdRun(&a->s.display, now, ARDUBOY_CLOCK);
+		ssdRun(&a->s.display, a->screen, now, ARDUBOY_CLOCK);
 		if (d[PORTD] & 0x10) {
-			ssdData(&a->s.display, v);
+			ssdData(&a->s.display, a->screen, v);
 		} else {
-			ssdCommand(&a->s.display, v);
+			ssdCommand(&a->s.display, a->screen, v);
 		}
 	}
 	// Only the FX's flash answers. Its select is PD1; the display's may be low as well, and a game sends it
@@ -298,9 +302,21 @@ static uint8_t inputs(const struct Arduboy* a, uint16_t pin) {
 	}
 }
 
+// The I2C bus's lines, PD0 and PD1, that are low: either side's port may pull them, and a byte under way has both moving
+static uint8_t busLow(const struct Arduboy* a) {
+	const uint8_t* const d = a->s.data;
+	const uint8_t* const o = a->other->s.data;
+	return (uint8_t) (((d[DDRD] & ~d[PORTD]) | (o[DDRD] & ~o[PORTD]) | (a->twi.holds || a->other->twi.holds ? 3 : 0)) & 3);
+}
+
 static uint8_t pinRead(const struct Arduboy* a, uint16_t pin) {
 	uint8_t const out = a->s.data[pin + 1];
-	return (uint8_t) ((a->s.data[pin + 2] & out) | (inputs(a, pin) & ~out));
+	uint8_t const level = (uint8_t) ((a->s.data[pin + 2] & out) | (inputs(a, pin) & ~out));
+	return a->other && pin == PIND ? (uint8_t) (level & ~busLow(a)) : level;
+}
+
+static struct TwiSide twiSide(struct Arduboy* a) {
+	return (struct TwiSide) { &a->twi, a->s.data + TWBR };
 }
 
 // ---- The light: red on PB6 (OC1B), green on PB7 (OC0A), blue on PB5 (OC1A), each lit while its pin is low
@@ -359,14 +375,16 @@ static void portWrite(struct Arduboy* a, uint16_t port, uint8_t v) {
 	if (port == PORTB) {
 		lightChanged(a);
 	}
-	if (a->fxImage.fitted && (port == PORTD || port == DDRD)) {
-		// Its select is pulled up while the pin isn't an output
-		w25qSelect(&a->s.fx, &a->fxImage, &a->s.fxChanged, a->s.data[DDRD] & ~a->s.data[PORTD] & 2, a->s.cpu.cycles, ARDUBOY_CLOCK);
+	if (a->fxImage.fitted && (a->mini ? port == PORTE || port == DDRE : port == PORTD || port == DDRD)) {
+		// Its select: PD1 on the FX, PD2 on the development kit and PE2 on the Mini. It is pulled up while the pin isn't an output
+		const uint8_t* const d = a->s.data;
+		bool const low = a->mini ? d[DDRE] & ~d[PORTE] & 4 : d[DDRD] & ~d[PORTD] & (a->s.kit ? 4 : 2);
+		w25qSelect(&a->s.fx, &a->fxImage, &a->s.fxChanged, low, a->s.cpu.cycles, ARDUBOY_CLOCK);
 	}
 	if (speaker) {
 		pinsNow(a, a->s.cpu.cycles);
 	} else if (port == PORTD && was & ~v & (a->s.kit ? 0x40 : 0x80)) {
-		ssdReset(&a->s.display);
+		ssdReset(&a->s.display, a->screen);
 	}
 }
 
@@ -463,7 +481,7 @@ static void ioWrite(struct Arduboy* a, uint16_t at, uint8_t v) {
 	case PINB: case PINC: case PIND: case PINE: case PINF:
 		portWrite(a, at + 2, d[at + 2] ^ v);  // a one written to PIN turns the port's bit over
 		return;
-	case PORTC: case DDRC: case PORTD: case DDRD: case PORTF: case DDRF:
+	case PORTC: case DDRC: case PORTD: case DDRD: case PORTE: case DDRE: case PORTF: case DDRF:
 		portWrite(a, at, v);
 		return;
 	case PORTB: case DDRB:
@@ -540,6 +558,11 @@ static void ioWrite(struct Arduboy* a, uint16_t at, uint8_t v) {
 	case ADCSRA: adcControl(a, v); break;
 	case ADCL: case ADCH: return;
 	case TWCR:
+		if (a->other) {
+			twiControl(twiSide(a), twiSide(a->other), v, a->s.cpu.cycles);
+			schedule(a->other);
+			break;
+		}
 		// Nothing is on the bus: a start is made, and what is sent after it isn't acknowledged
 		d[at] = v & 0x7F;
 		if ((v & 0x84) == 0x84 && !(v & 0x10)) {
@@ -608,6 +631,10 @@ static void chipReset(struct Arduboy* a, uint8_t cause) {
 	struct ArduboyState* const s = &a->s;
 	catchUpSound(a);
 	uint64_t const now = s->cpu.cycles;
+	if (a->other) {
+		twiControl(twiSide(a), twiSide(a->other), 0, now);
+		schedule(a->other);
+	}
 	memset(s->data + 0x20, 0, 0xE0);
 	s->data[MCUSR] = cause;
 	s->data[PLLFRQ] = 4;
@@ -630,8 +657,8 @@ static void chipReset(struct Arduboy* a, uint8_t cause) {
 	if (a->fxImage.fitted) {
 		// The FX's bootloader runs before a game and has driven the flash's select, high; a game may count on
 		// the pin being an output
-		s->data[DDRD] |= 2;
-		s->data[PORTD] |= 2;
+		s->data[a->mini ? DDRE : DDRD] |= a->mini ? 4 : 2;
+		s->data[a->mini ? PORTE : PORTD] |= a->mini ? 4 : 2;
 	}
 	pinsNow(a, now);
 	schedule(a);
@@ -644,8 +671,25 @@ void arduboyInit(struct Arduboy* a, const uint8_t* flash) {
 	avrDecode(a->code, flash, AVR_FLASH_MASK);
 	memset(a->s.eeprom, 0xFF, sizeof(a->s.eeprom));
 	a->s.noise = 0x2545F491;
-	ssdReset(&a->s.display);
+	a->stopAt = NEVER;
+	ssdReset(&a->s.display, a->screen);
 	chipReset(a, 1);
+}
+
+void arduboyBoard(struct Arduboy* a, enum ScreenChip screen, bool mini) {
+	a->screen = screen;
+	a->mini = mini;
+	ssdReset(&a->s.display, screen);
+	chipReset(a, 1);
+}
+
+void arduboyLink(struct Arduboy* a, struct Arduboy* b) {
+	a->other = b;
+	b->other = a;
+	twiReset(&a->twi);
+	twiReset(&b->twi);
+	schedule(a);
+	schedule(b);
 }
 
 void arduboyFx(struct Arduboy* a, const uint8_t* data, size_t dataSize, const uint8_t* save, size_t saveSize) {
@@ -664,7 +708,7 @@ size_t arduboySaveSize(const struct Arduboy* a) {
 }
 
 void arduboyReset(struct Arduboy* a) {
-	ssdReset(&a->s.display);
+	ssdReset(&a->s.display, a->screen);
 	chipReset(a, 2);
 }
 
@@ -683,15 +727,18 @@ static void press(struct Arduboy* a, uint8_t buttons) {
 	}
 }
 
-void arduboyRun(struct Arduboy* a, uint8_t buttons) {
-	struct ArduboyState* const s = &a->s;
-	uint64_t const end = s->frameStart + ARDUBOY_FRAME, began = s->cpu.cycles;
+static void frameBegin(struct Arduboy* a, uint8_t buttons) {
+	a->began = a->s.cpu.cycles;
 	memset(a->high, 0, sizeof(a->high));
 	// From the state alone, so a frame's light is the same after a load
 	lightChanged(a);
 	memset(a->lightSum, 0, sizeof(a->lightSum));
 	press(a, buttons);
 	schedule(a);
+}
+
+static void runTo(struct Arduboy* a, uint64_t end) {
+	struct ArduboyState* const s = &a->s;
 	while (s->cpu.cycles < end) {
 		arduboyCpuRun(a);
 		for (unsigned i = 0; i < ARDUBOY_TIMERS; i++) {
@@ -708,8 +755,17 @@ void arduboyRun(struct Arduboy* a, uint8_t buttons) {
 				chipReset(a, 8);
 			}
 		}
+		if (a->other && a->twi.done <= s->cpu.cycles) {
+			twiFinish(twiSide(a), twiSide(a->other));
+			schedule(a->other);
+		}
 		schedule(a);
 	}
+}
+
+static void frameEnd(struct Arduboy* a) {
+	struct ArduboyState* const s = &a->s;
+	uint64_t const end = s->frameStart + ARDUBOY_FRAME;
 	for (unsigned pin = 0; pin < 2; pin++) {
 		pinTime(a, pin, end);
 	}
@@ -722,9 +778,9 @@ void arduboyRun(struct Arduboy* a, uint8_t buttons) {
 	}
 	lightRun(a, s->cpu.cycles);
 	for (unsigned i = 0; i < 3; i++) {
-		a->light[i] = (uint8_t) (a->lightSum[i] / (s->cpu.cycles - began));
+		a->light[i] = (uint8_t) (a->lightSum[i] / (s->cpu.cycles - a->began));
 	}
-	ssdRun(&s->display, end, ARDUBOY_CLOCK);
+	ssdRun(&s->display, a->screen, end, ARDUBOY_CLOCK);
 	s->frameStart = end;
 	// As a load leaves it, so a state is the same bytes whether or not one was loaded: netplay compares them
 	schedule(a);
@@ -734,11 +790,38 @@ void arduboyRun(struct Arduboy* a, uint8_t buttons) {
 	s->data[0x5F] = s->cpu.sreg;
 }
 
+void arduboyRun(struct Arduboy* a, uint8_t buttons) {
+	frameBegin(a, buttons);
+	runTo(a, a->s.frameStart + ARDUBOY_FRAME);
+	frameEnd(a);
+}
+
+void arduboyRunLinked(struct Arduboy* a, struct Arduboy* b, uint8_t buttons, uint8_t others) {
+	frameBegin(a, buttons);
+	frameBegin(b, others);
+	uint64_t const end = a->s.frameStart + ARDUBOY_FRAME;
+	for (uint64_t at = a->s.frameStart; at < end;) {
+		// Turn by turn, each turn shorter than a byte on the bus while one goes: 9 bits of at least 16 cycles
+		bool const going = a->twi.doing || b->twi.doing || a->twi.holds || b->twi.holds;
+		at += going ? 64 : (a->s.data[TWCR] | b->s.data[TWCR]) & 4 ? 256 : 1024;
+		at = at > end ? end : at;
+		a->stopAt = b->stopAt = at;
+		schedule(a);
+		runTo(a, at);
+		schedule(b);
+		runTo(b, at);
+	}
+	a->stopAt = b->stopAt = NEVER;
+	frameEnd(a);
+	frameEnd(b);
+}
+
 void arduboyLoaded(struct Arduboy* a) {
 	struct ArduboyState* const s = &a->s;
 	avrLoaded(&s->cpu);
 	uint64_t const now = s->cpu.cycles;
-	ssdLoaded(&s->display, now);
+	twiLoaded(&a->twi, now);
+	ssdLoaded(&s->display, a->screen, now);
 	// The frame starts within an instruction of the clock
 	if (s->frameStart > now || now - s->frameStart > 64) {
 		s->frameStart = now;

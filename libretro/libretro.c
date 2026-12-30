@@ -34,6 +34,10 @@ static retro_log_printf_t log_cb;
 static struct Cart cart;
 static bool loaded;
 static struct Arduboy arduboy;
+// The second player's, when two are linked
+static struct Arduboy secondArduboy;
+static enum { LINK_OFF, LINK_BESIDE, LINK_BELOW } linked;
+static bool secondSaved;  // the second's EEPROM has been given
 static struct Uzebox uzebox;
 static uint32_t video[UZEBOX_WIDTH * UZEBOX_HEIGHT];
 static uint32_t uzeboxColors[256];
@@ -51,6 +55,12 @@ static unsigned devices[2] = { DEVICE_AUTO, DEVICE_AUTO };
 // The sections and their order are Arqulators' (docs/OPTIONS.md), the same in every arq emulator. Keys
 // and values stay as they are: saved settings use them.
 static struct retro_core_option_v2_definition optionDefinitions[] = {
+	{ "arq_avr_arduboy_screen", "Arduboy Screen Chip", NULL,
+		"The chip that drives the Arduboy's display. Only for programs built for a home-made Arduboy with another one: "
+		"the rest need the SSD1306. Applies on Restart.",
+		NULL, "system",
+		{ { "ssd1306", "SSD1306 (Arduboy)" }, { "ssd1309", "SSD1309" }, { "sh1106", "SH1106" }, { NULL, NULL } },
+		"ssd1306" },
 	{ "arq_avr_arduboy_blend", "Arduboy Flicker Blending", NULL,
 		"Some Arduboy games flicker their dots to make greys. This shows each dot as its average over the "
 		"display's last few refreshes, so the greys hold still. Auto: 4 refreshes while a game flickers, else "
@@ -99,12 +109,21 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "input",
 		{ { "50", "50%" }, { "75", "75%" }, { "100", "100%" }, { "150", "150%" }, { "200", "200%" }, { NULL, NULL } },
 		"100" },
+	{ "arq_avr_arduboy_link", "Linked Arduboys", NULL,
+		"Runs a second Arduboy with the same game, joined to the first by a link cable, for games two play that way. "
+		"Player 2's controller works it. Its own saves aren't kept: it starts with a copy of the first's. Slower. "
+		"Applies on Restart.",
+		NULL, "link",
+		{ { "disabled", "Off" }, { "beside", "Screens Side by Side" }, { "below", "Screens One Above the Other" }, { NULL, NULL } },
+		"disabled" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 
 static struct retro_core_option_v2_category categories[] = {
+	{ "system", "System", "What the Arduboy is built with." },
 	{ "video", "Video", "The Arduboy's display and light, and the Uzebox's colors." },
 	{ "input", "Input", "How your controller works the console's." },
+	{ "link", "Link", "Two Arduboys played together." },
 	{ NULL, NULL, NULL },
 };
 
@@ -190,6 +209,14 @@ static bool isUzebox(void) {
 
 static int turnedNow;  // the quarters the picture is turned clockwise, as the frontend was last told
 
+static unsigned arduboysWide(void) {
+	return linked == LINK_BESIDE ? 2 * ARDUBOY_WIDTH : ARDUBOY_WIDTH;
+}
+
+static unsigned arduboysHigh(void) {
+	return linked == LINK_BELOW ? 2 * ARDUBOY_HEIGHT : ARDUBOY_HEIGHT;
+}
+
 void retro_get_system_av_info(struct retro_system_av_info* info) {
 	memset(info, 0, sizeof(*info));
 	if (isUzebox()) {
@@ -197,7 +224,8 @@ void retro_get_system_av_info(struct retro_system_av_info* info) {
 		info->timing.fps = UZEBOX_HZ / UZEBOX_FRAME;
 		info->timing.sample_rate = info->timing.fps * UZEBOX_SAMPLES;
 	} else {
-		info->geometry = (struct retro_game_geometry) { ARDUBOY_WIDTH, ARDUBOY_HEIGHT, ARDUBOY_WIDTH, ARDUBOY_HEIGHT, 2 };
+		unsigned const width = arduboysWide(), height = arduboysHigh();
+		info->geometry = (struct retro_game_geometry) { width, height, width, height, (float) width / height };
 		info->timing.fps = (double) ARDUBOY_HZ / ARDUBOY_FRAME;
 		info->timing.sample_rate = info->timing.fps * ARDUBOY_SAMPLES;
 	}
@@ -221,6 +249,9 @@ void retro_reset(void) {
 		uzeboxReset(&uzebox);
 	} else {
 		arduboyReset(&arduboy);
+		if (linked) {
+			arduboyReset(&secondArduboy);
+		}
 	}
 }
 
@@ -238,11 +269,10 @@ static unsigned padHeld(unsigned port) {
 }
 
 // The light over the picture: along its edge, fading over two dots, or a disc in its corner
-static void drawLight(void) {
+static void drawLight(const uint8_t on[3], uint32_t* out, unsigned pitch) {
 	enum { LIGHT_OFF, LIGHT_EDGE, LIGHT_CORNER };
 	static const struct OptionChoice places[] = { { "disabled", LIGHT_OFF }, { "edge", LIGHT_EDGE }, { "corner", LIGHT_CORNER } };
 	int const place = optionChoice(environ_cb, "arq_avr_arduboy_light", places, sizeof(places) / sizeof(*places), LIGHT_EDGE);
-	const uint8_t* const on = arduboy.light;
 	unsigned const most = on[0] > on[1] ? (on[0] > on[2] ? on[0] : on[2]) : on[1] > on[2] ? on[1] : on[2];
 	if (place == LIGHT_OFF || !most) {
 		return;
@@ -264,13 +294,13 @@ static void drawLight(void) {
 				continue;
 			}
 			cover = cover * strength >> 8;
-			uint32_t* const dot = &video[y * ARDUBOY_WIDTH + x];
-			uint32_t out = 0;
+			uint32_t* const dot = &out[y * pitch + x];
+			uint32_t mixed = 0;
 			for (unsigned i = 0; i < 3; i++) {
 				unsigned const was = *dot >> (16 - 8 * i) & 255;
-				out = out << 8 | ((was * (256 - cover) + color[i] * cover) >> 8);
+				mixed = mixed << 8 | ((was * (256 - cover) + color[i] * cover) >> 8);
 			}
-			*dot = out;
+			*dot = mixed;
 		}
 	}
 }
@@ -314,6 +344,20 @@ static unsigned turnDpad(unsigned held, unsigned turns) {
 		out |= (held >> around[(i + turns) & 3] & 1) << around[i];
 	}
 	return out;
+}
+
+static uint8_t arduboyHeld(unsigned port, unsigned turns) {
+	static const struct { uint8_t button, id; } map[] = {
+		{ ARDUBOY_UP, RETRO_DEVICE_ID_JOYPAD_UP }, { ARDUBOY_DOWN, RETRO_DEVICE_ID_JOYPAD_DOWN },
+		{ ARDUBOY_LEFT, RETRO_DEVICE_ID_JOYPAD_LEFT }, { ARDUBOY_RIGHT, RETRO_DEVICE_ID_JOYPAD_RIGHT },
+		{ ARDUBOY_A, RETRO_DEVICE_ID_JOYPAD_B }, { ARDUBOY_B, RETRO_DEVICE_ID_JOYPAD_A },
+	};
+	unsigned const held = turnDpad(padHeld(port), turns);
+	uint8_t buttons = 0;
+	for (size_t i = 0; i < sizeof(map) / sizeof(*map); i++) {
+		buttons |= held >> map[i].id & 1 ? map[i].button : 0;
+	}
+	return buttons;
 }
 
 static bool mouseIn(unsigned port) {
@@ -379,13 +423,12 @@ static void moveMouse(unsigned port) {
 #undef OWN
 }
 
-static void drawArduboy(void) {
+static void drawOne(const struct Arduboy* a, uint8_t* score, uint32_t* out, unsigned pitch) {
 	static const struct OptionChoice blends[] = { { "disabled", 0 }, { "2", 2 }, { "3", 3 }, { "4", 4 }, { "6", 6 }, { "8", 8 } };
-	static uint8_t score;
 	int const chosen = optionChoice(environ_cb, "arq_avr_arduboy_blend", blends, sizeof(blends) / sizeof(*blends), -1);
-	unsigned const blend = chosen < 0 ? ssdAutoBlend(&arduboy.s.display, &score) : (unsigned) chosen;
+	unsigned const blend = chosen < 0 ? ssdAutoBlend(&a->s.display, score) : (unsigned) chosen;
 	static uint8_t picture[ARDUBOY_HEIGHT][ARDUBOY_WIDTH];
-	ssdPicture(&arduboy.s.display, blend, picture);
+	ssdPicture(&a->s.display, blend, picture);
 	static const struct OptionChoice colors[] = {
 		{ "white", 0xFFFFFF }, { "blue", 0x5CB8FF }, { "yellow", 0xFFE24A }, { "green", 0x6CFF7A }, { "amber", 0xFFB02E },
 	};
@@ -393,11 +436,20 @@ static void drawArduboy(void) {
 	const uint8_t* const in = &picture[0][0];
 	for (unsigned i = 0; i < ARDUBOY_WIDTH * ARDUBOY_HEIGHT; i++) {
 		uint32_t const v = in[i];
-		video[i] = v * (color >> 16) / 255 << 16 | v * (color >> 8 & 255) / 255 << 8 | v * (color & 255) / 255;
+		out[i / ARDUBOY_WIDTH * pitch + i % ARDUBOY_WIDTH] = v * (color >> 16) / 255 << 16 | v * (color >> 8 & 255) / 255 << 8 | v * (color & 255) / 255;
 	}
-	drawLight();
-	mirrorPicture(ARDUBOY_WIDTH, ARDUBOY_HEIGHT);
-	video_cb(video, ARDUBOY_WIDTH, ARDUBOY_HEIGHT, ARDUBOY_WIDTH * sizeof(*video));
+	drawLight(a->light, out, pitch);
+}
+
+static void drawArduboy(void) {
+	static uint8_t scores[2];
+	unsigned const width = arduboysWide(), height = arduboysHigh();
+	drawOne(&arduboy, &scores[0], video, width);
+	if (linked) {
+		drawOne(&secondArduboy, &scores[1], video + (linked == LINK_BESIDE ? ARDUBOY_WIDTH : ARDUBOY_HEIGHT * width), width);
+	}
+	mirrorPicture(width, height);
+	video_cb(video, width, height, width * sizeof(*video));
 }
 
 static void drawUzebox(void) {
@@ -494,21 +546,25 @@ void retro_run(void) {
 		playMono(uzebox.sound, uzebox.samples);
 		return;
 	}
-	static const struct { uint8_t button, id; } map[] = {
-		{ ARDUBOY_UP, RETRO_DEVICE_ID_JOYPAD_UP }, { ARDUBOY_DOWN, RETRO_DEVICE_ID_JOYPAD_DOWN },
-		{ ARDUBOY_LEFT, RETRO_DEVICE_ID_JOYPAD_LEFT }, { ARDUBOY_RIGHT, RETRO_DEVICE_ID_JOYPAD_RIGHT },
-		{ ARDUBOY_A, RETRO_DEVICE_ID_JOYPAD_B }, { ARDUBOY_B, RETRO_DEVICE_ID_JOYPAD_A },
-	};
-	unsigned const held = turnDpad(padHeld(0), turns);
-	uint8_t buttons = 0;
-	for (size_t i = 0; i < sizeof(map) / sizeof(*map); i++) {
-		buttons |= held >> map[i].id & 1 ? map[i].button : 0;
+	if (linked && !secondSaved) {
+		// Here and not at the load: the frontend puts the save in after it
+		memcpy(secondArduboy.s.eeprom, arduboy.s.eeprom, arduboySaveSize(&arduboy));
+		secondSaved = true;
 	}
-	arduboyRun(&arduboy, buttons);
+	uint8_t buttons[2] = { arduboyHeld(0, turns), linked ? arduboyHeld(1, turns) : 0 };
+	if (linked) {
+		arduboyRunLinked(&arduboy, &secondArduboy, buttons[0], buttons[1]);
+		for (unsigned i = 0; i < ARDUBOY_SAMPLES; i++) {
+			int const both = arduboy.sound[i] + secondArduboy.sound[i];
+			arduboy.sound[i] = (int16_t) (both > 32767 ? 32767 : both < -32768 ? -32768 : both);
+		}
+	} else {
+		arduboyRun(&arduboy, buttons[0]);
+	}
 	if (shown) {
 		drawArduboy();
 	} else {
-		video_cb(video, ARDUBOY_WIDTH, ARDUBOY_HEIGHT, ARDUBOY_WIDTH * sizeof(*video));
+		video_cb(video, arduboysWide(), arduboysHigh(), arduboysWide() * sizeof(*video));
 	}
 	playMono(arduboy.sound, ARDUBOY_SAMPLES);
 }
@@ -564,7 +620,20 @@ static void cardBeside(const char* path) {
 	}
 }
 
+static int linkWanted(void) {
+	static const struct OptionChoice links[] = { { "disabled", LINK_OFF }, { "beside", LINK_BESIDE }, { "below", LINK_BELOW } };
+	return optionChoice(environ_cb, "arq_avr_arduboy_link", links, sizeof(links) / sizeof(*links), LINK_OFF);
+}
+
+static void buildArduboy(struct Arduboy* a) {
+	static const struct OptionChoice screens[] = { { "ssd1306", SCREEN_SSD1306 }, { "ssd1309", SCREEN_SSD1309 }, { "sh1106", SCREEN_SH1106 } };
+	arduboyInit(a, cart.flash);
+	arduboyBoard(a, (enum ScreenChip) optionChoice(environ_cb, "arq_avr_arduboy_screen", screens, sizeof(screens) / sizeof(*screens), SCREEN_SSD1306), cart.mini);
+	arduboyFx(a, cart.fxData, cart.fxDataSize, cart.fxSave, cart.fxSaveSize);
+}
+
 static bool loadCart(const struct retro_game_info* game, const char** why) {
+	cartPreferMini(linkWanted() != LINK_OFF);
 	// A file the frontend took from an archive is named archive#file. The archive is read again, for the
 	// FX data beside the program.
 	char archive[4096] = "";
@@ -616,7 +685,8 @@ static void describeInputs(void) {
 	PAD(port, L, "L"), PAD(port, R, "R"), PAD(port, SELECT, "Select"), PAD(port, START, "Start")
 #define STICK(port) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "D-Pad X" }, \
 	{ port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "D-Pad Y" }
-	static struct retro_input_descriptor ard[] = { CROSS(0), STICK(0), PAD(0, B, "A"), PAD(0, A, "B"), { 0, 0, 0, 0, NULL } };
+#define ARD(port) CROSS(port), STICK(port), PAD(port, B, "A"), PAD(port, A, "B")
+	static struct retro_input_descriptor ard[2][24] = { { ARD(0) }, { ARD(0), ARD(1) } };
 #define MOUSE(port) CROSS(port), PAD(port, B, "Mouse Left Button"), PAD(port, A, "Mouse Right Button"), \
 	{ port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Mouse X" }, \
 	{ port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Mouse Y" }
@@ -624,7 +694,7 @@ static void describeInputs(void) {
 		{ { SNES(0), STICK(0), SNES(1), STICK(1) }, { SNES(0), STICK(0), MOUSE(1) }, { SNES(0), STICK(0) } },
 		{ { MOUSE(0), SNES(1), STICK(1) }, { MOUSE(0), MOUSE(1) }, { MOUSE(0) } },
 	};
-	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, isUzebox() ? uze[mouseIn(0)][keyboardIn() ? 2 : mouseIn(1)] : ard);
+	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, isUzebox() ? uze[mouseIn(0)][keyboardIn() ? 2 : mouseIn(1)] : ard[linked != LINK_OFF]);
 }
 
 // The memory achievements see, at the addresses rcheevos gives it (consoleinfo.c)
@@ -651,14 +721,21 @@ bool retro_load_game(const struct retro_game_info* game) {
 		return false;
 	}
 	loaded = true;
+	linked = isUzebox() ? LINK_OFF : linkWanted();
+	secondSaved = false;
 	turnedNow = 0;
 	turnPicture();
 	if (isUzebox()) {
 		uzeboxInit(&uzebox, cart.flash);
 		uzeboxCard(&uzebox, cart.card, cart.cardSize, cart.cardSectors);
 	} else {
-		arduboyInit(&arduboy, cart.flash);
-		arduboyFx(&arduboy, cart.fxData, cart.fxDataSize, cart.fxSave, cart.fxSaveSize);
+		buildArduboy(&arduboy);
+		if (linked) {
+			buildArduboy(&secondArduboy);
+			arduboyLink(&arduboy, &secondArduboy);
+			// Two switched on together would be in step to the cycle, as no two are, and take the same turn on the bus
+			secondArduboy.s.noise = 0x9E3779B9;
+		}
 	}
 	plugIn();
 	describeMemory();
@@ -698,34 +775,46 @@ static void* machineState(size_t* size) {
 static void stateHeader(uint32_t header[4]) {
 	header[0] = STATE_MARK;
 	header[1] = isUzebox() ? UZEBOX_STATE : ARDUBOY_STATE;
-	header[2] = cart.machine;
+	header[2] = cart.machine | (linked ? 0x100u : 0);
 	header[3] = (uint32_t) crc32(0, cart.flash, cart.flashSize);
 }
 
 _Static_assert(offsetof(struct Uzebox, keyboard) == offsetof(struct Uzebox, mice) + sizeof(uzebox.mice), "saved as one");
 
-// What comes after the machine, in a state of that version
-static size_t portsSize(uint32_t version) {
+// What comes after the machine, in a state of that version: the Uzebox's ports, or the second Arduboy and both ends of
+// the link
+static size_t restSize(uint32_t version) {
+	if (linked) {
+		return arduboyStateSize(&secondArduboy) + 2 * sizeof(struct Twi);
+	}
 	return !isUzebox() || version < 2 ? 0 : sizeof(uzebox.mice) + (version < 3 ? 0 : sizeof(uzebox.keyboard));
 }
 
 size_t retro_serialize_size(void) {
 	size_t size;
 	machineState(&size);
-	return loaded ? 16 + size + portsSize(UZEBOX_STATE) : 0;
+	return loaded ? 16 + size + restSize(UZEBOX_STATE) : 0;
 }
 
 bool retro_serialize(void* data, size_t size) {
 	size_t length;
 	const void* const state = machineState(&length);
-	if (!loaded || size < 16 + length + portsSize(UZEBOX_STATE)) {
+	if (!loaded || size < 16 + length + restSize(UZEBOX_STATE)) {
 		return false;
 	}
 	uint32_t header[4];
 	stateHeader(header);
 	memcpy(data, header, 16);
 	memcpy((uint8_t*) data + 16, state, length);
-	memcpy((uint8_t*) data + 16 + length, &uzebox.mice, portsSize(UZEBOX_STATE));
+	uint8_t* const rest = (uint8_t*) data + 16 + length;
+	if (linked) {
+		size_t const second = arduboyStateSize(&secondArduboy);
+		memcpy(rest, &secondArduboy.s, second);
+		memcpy(rest + second, &arduboy.twi, sizeof(struct Twi));
+		memcpy(rest + second + sizeof(struct Twi), &secondArduboy.twi, sizeof(struct Twi));
+	} else if (isUzebox()) {
+		memcpy(rest, &uzebox.mice, restSize(UZEBOX_STATE));
+	}
 	return true;
 }
 
@@ -742,16 +831,32 @@ bool retro_unserialize(const void* data, size_t size) {
 	if (isUzebox() && version && version < UZEBOX_STATE) {
 		header[1] = version;
 	}
-	if (memcmp(data, header, 16) || size < 16 + length + portsSize(version)) {
+	if (memcmp(data, header, 16) || size < 16 + length + restSize(version)) {
 		return false;
 	}
 	memcpy(state, (const uint8_t*) data + 16, length);
 	if (isUzebox()) {
-		memset(&uzebox.mice, 0, portsSize(UZEBOX_STATE));
-		memcpy(&uzebox.mice, (const uint8_t*) data + 16 + length, portsSize(version));
+		memset(&uzebox.mice, 0, restSize(UZEBOX_STATE));
+		memcpy(&uzebox.mice, (const uint8_t*) data + 16 + length, restSize(version));
 		uzeboxLoaded(&uzebox);
 	} else {
+		if (linked) {
+			const uint8_t* const rest = (const uint8_t*) data + 16 + length;
+			size_t const second = arduboyStateSize(&secondArduboy);
+			memcpy(&secondArduboy.s, rest, second);
+			memcpy(&arduboy.twi, rest + second, sizeof(struct Twi));
+			memcpy(&secondArduboy.twi, rest + second + sizeof(struct Twi), sizeof(struct Twi));
+			secondSaved = true;
+		}
 		arduboyLoaded(&arduboy);
+		if (linked) {
+			arduboyLoaded(&secondArduboy);
+			if (secondArduboy.s.frameStart != arduboy.s.frameStart) {
+				// Only a damaged state has their clocks apart, and side by side they can't run so
+				secondArduboy.s = arduboy.s;
+				arduboyLink(&arduboy, &secondArduboy);
+			}
+		}
 	}
 	return true;
 }

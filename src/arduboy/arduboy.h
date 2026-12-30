@@ -8,6 +8,7 @@
 
 #include "arduboy/ssd1306.h"
 #include "arduboy/w25q.h"
+#include "arduboy/twi.h"
 #include "avr/avr.h"
 #include "avr/eeprom.h"
 #include "avr/timer.h"
@@ -70,6 +71,12 @@ struct Arduboy {
 	struct AvrCode code[0x4000];  // the flash taken apart
 	struct W25qImage fxImage;
 	struct ArduboyState s;
+	enum ScreenChip screen;
+	bool mini;              // wired as the Arduboy Mini, whose FX flash leaves the I2C pins free
+	struct Arduboy* other;  // the one linked to it, NULL without. With one, twi is part of a saved state too
+	struct Twi twi;
+	uint64_t stopAt;        // where a turn ends while two run side by side
+	uint64_t began;
 	int16_t sound[ARDUBOY_SAMPLES];
 	uint32_t high[2][ARDUBOY_SAMPLES];  // cycles each speaker pin was high in each sample
 	// The light: how much of the last frame its red, green and blue were on, of 255
@@ -81,6 +88,11 @@ struct Arduboy {
 
 // Puts the game in, its EEPROM erased, and resets.
 void arduboyInit(struct Arduboy* a, const uint8_t* flash);
+// Then says what it is built with, SSD1306 and not the Mini unless called
+void arduboyBoard(struct Arduboy* a, enum ScreenChip screen, bool mini);
+// Links two by their I2C pins, both with their clocks at the same cycle
+void arduboyLink(struct Arduboy* a, struct Arduboy* b);
+void arduboyRunLinked(struct Arduboy* a, struct Arduboy* b, uint8_t buttons, uint8_t others);
 // Then fits the FX's flash chip with the game's data and first save (which may be NULL); the bytes stay the
 // caller's, and must stay.
 void arduboyFx(struct Arduboy* a, const uint8_t* data, size_t dataSize, const uint8_t* save, size_t saveSize);
