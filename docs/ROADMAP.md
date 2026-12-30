@@ -85,6 +85,9 @@ too. The app, drawing in software, makes 66 frames a second there with a Uzebox 
 hasn't been tried. When a save has changed, the app writes it as the game runs, every 300 frames, and waits for the card:
 86 ms with nothing else running, and once 20 seconds while other programs were using the same device.
 
+An achievement was earned in a real session: on a Retroid Pocket 5, the app signed in, the server knew the Uzebox game by its hash, and
+ordinary button presses earned its first achievement in softcore. The server doesn't know this emulator yet, so it gives no hardcore unlocks.
+
 Beside its sibling emulators it still lacks: a first release, and two
 players on one link (neither console has a common link cable). It has cheats, soft patches, screen colors and the
 left stick as the D-pad as they do.
