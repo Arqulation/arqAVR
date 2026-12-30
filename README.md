@@ -7,7 +7,14 @@ both run. docs/ROADMAP.md says where it stands.
 - The Uzebox with two SNES pads or mice, the 128K SPI RAM and an SD card. A game whose file asks for a mouse gets one in port 1;
   for others, choose Uzebox Mouse as the port's device. Your own mouse moves it, and so do the left stick and the D-pad, with
   B and A as its buttons
-- The picture turned a quarter, a half or three quarters, for games played with the screen on its side
+- The Uzebox's keyboard: choose Uzebox Keyboard as port 2's device and type on your own. In RetroArch, turn on Game Focus so
+  that its shortcuts leave the keys alone
+- Two Arduboys linked by their cable, for two players: Linked Arduboys in the options, with the screens side by side or one above
+  the other. A package with a build for the Arduboy Mini gives that one, since the FX's flash is in the link's way
+- Home-made Arduboys with an SSD1309 or SH1106 screen, for programs built for them
+- The picture turned a quarter, a half or three quarters, or mirrored, for games played with the screen that way
+- For people who write games: a GDB server (GDB Server in the options, then `target remote :2159` in avr-gdb or gdb-multiarch)
+  with breakpoints, stepping, registers, memory, and watchpoints on data that is written
 - Greys that games make by flickering held still, screen colors, the left stick as the D-pad
 - Saves, exact save states, RetroAchievements, soft patches
 - Cheats: `0123:63`, an address in RAM and what to put there (2, 4 or 8 digits, the lowest byte first in memory);

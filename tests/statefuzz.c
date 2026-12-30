@@ -12,9 +12,9 @@
 #include <time.h>
 #include <unistd.h>
 
-// statefuzz seconds seed game: loads the game's state again and again with bytes of it damaged, and runs
+// statefuzz seconds seed game [link]: loads the game's state again and again with bytes of it damaged, and runs
 // on from each. To be built with -fsanitize=address,undefined, which stop it at anything unsafe; one
-// that gets it stuck is an error too.
+// that gets it stuck is an error too. With link, two linked Arduboys, each and the bus between them damaged.
 
 static uint64_t noise;
 
@@ -54,9 +54,10 @@ static void damage(uint8_t* state, size_t size) {
 int main(int argc, char** argv) {
 	static uint8_t file[32 << 20];
 	static struct Cart cart;
-	static struct Arduboy a;
+	static struct Arduboy a, b;
 	static struct Uzebox u;
-	FILE* const f = argc == 4 ? fopen(argv[3], "rb") : NULL;
+	bool const linked = argc == 5;
+	FILE* const f = argc >= 4 ? fopen(argv[3], "rb") : NULL;
 	size_t const size = f ? fread(file, 1, sizeof(file), f) : 0;
 	const char* why;
 	if (!f || !cartLoad(&cart, file, size, NULL, &why)) {
@@ -68,12 +69,19 @@ int main(int argc, char** argv) {
 	if (ardu) {
 		arduboyInit(&a, cart.flash);
 		arduboyFx(&a, cart.fxData, cart.fxDataSize, cart.fxSave, cart.fxSaveSize);
+		if (linked) {
+			arduboyInit(&b, cart.flash);
+			arduboyFx(&b, cart.fxData, cart.fxDataSize, cart.fxSave, cart.fxSaveSize);
+			arduboyLink(&a, &b);
+		}
 	} else {
 		uzeboxInit(&u, cart.flash);
 		uzeboxCard(&u, cart.card, cart.cardSize, cart.cardSectors);
 	}
 	for (unsigned i = 0; i < 200; i++) {
-		if (ardu) {
+		if (linked) {
+			arduboyRunLinked(&a, &b, 0, 0);
+		} else if (ardu) {
 			arduboyRun(&a, 0);
 		} else {
 			uzeboxRun(&u, none);
@@ -83,6 +91,8 @@ int main(int argc, char** argv) {
 	uint8_t* const state = ardu ? (uint8_t*) &a.s : (uint8_t*) &u.s;
 	uint8_t* const good = malloc(bytes);
 	memcpy(good, state, bytes);
+	static struct ArduboyState other;
+	other = b.s;
 	noise = strtoull(argv[2], NULL, 0) * 0x9E3779B97F4A7C15 + 1;
 	signal(SIGALRM, stuck);
 	double const end = seconds() + atof(argv[1]);
@@ -101,22 +111,47 @@ int main(int argc, char** argv) {
 			if (!ardu) {
 				uzeboxPlugMouse(&u, round & 1, true);
 				uzeboxPlugMouse(&u, ~round & 1, false);
+				uzeboxPlugKeyboard(&u, round & 2);
 				if (!i) {
 					damage((uint8_t*) u.mice, sizeof(u.mice));
+					damage((uint8_t*) &u.keyboard, sizeof(u.keyboard));
 				}
 				snesMouseMove(&u.mice[round & 1], (int) pick(60000) - 30000, (int) pick(60000) - 30000, pick(4));
 			}
 			if (ardu) {
+				if (!i && linked) {
+					b.s = other;
+					damage((uint8_t*) &b.s, bytes);
+					// Both use the bus now, whatever the game does
+					a.s.data[0xBC] = b.s.data[0xBC] = 0xC5;
+					damage((uint8_t*) &a.twi, sizeof(a.twi));
+					damage((uint8_t*) &b.twi, sizeof(b.twi));
+					arduboyLoaded(&b);
+				}
 				if (!i) {
 					arduboyLoaded(&a);
 				}
-				arduboyRun(&a, (uint8_t) pick(256));
+				if (!i && linked && a.s.frameStart != b.s.frameStart) {
+					// As the core does with these
+					b.s = a.s;
+					arduboyLink(&a, &b);
+				}
+				if (linked) {
+					arduboyRunLinked(&a, &b, (uint8_t) pick(256), (uint8_t) pick(256));
+				} else {
+					arduboyRun(&a, (uint8_t) pick(256));
+				}
 				ssdPicture(&a.s.display, i * 4, picture);
 			} else {
 				if (!i) {
 					uzeboxLoaded(&u);
 				}
 				uint16_t const pads[2] = { (uint16_t) pick(4096), 0 };
+				uint8_t held[16];
+				for (unsigned k = 0; k < sizeof(held); k++) {
+					held[k] = (uint8_t) pick(256);
+				}
+				uzeKeyboardFrame(&u.keyboard, held);
 				uzeboxRun(&u, pads);
 			}
 		}

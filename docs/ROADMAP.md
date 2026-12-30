@@ -65,12 +65,31 @@ Until after 0.1 it went high, so programs that ask were told no pad was plugged 
 Against 0.1, 400 frames of each game of both sets are the same but for 16 of the Uzebox's, which note the pads or run a few cycles
 apart; six of those, two that differed oddly among them, look the same after 1500 frames.
 
-A .uze's header can ask for a mouse and for the screen to be turned, and both are done by default. Its mirroring isn't.
+A .uze's header can ask for a mouse and for the screen to be turned or mirrored, and all are done by default. The picture is
+mirrored first and turned after; the format's makers don't say which, and no game here asks for both.
 Turned pictures have the right shape in the app and in RetroArch, and the Arduboy's D-pad turns with its picture.
 
-The Uzebox's states are version 2 since the mouse; 0.1's load, with the mouse at rest. The Arduboy's are still version 1.
+The Uzebox's keyboard adapter follows the notes, firmware description and schematic its makers published (src/uzebox/keyboard.c). A
+program of our own takes 27 scan codes from it as they were typed (tests/avr/keyboard.c), and the kernel's own keyboard driver
+reads the right characters. Left out: what the keyboard says as it is switched on, and the adapter's answer to being asked what
+it is, which its published firmware doesn't give either.
 
-Left in milestone 2: the sound listened to; the PS/2 keyboard.
+The Uzebox's states are version 3 since the keyboard; older ones load, with the mouse and keyboard at rest. The Arduboy's are
+still version 1, and a linked pair's hold both machines and the bus.
+
+Two Arduboys can be linked by I2C (src/arduboy/twi.c), run turn by turn in steps shorter than a byte takes. The status codes both
+sides see match the data sheet's tables in a program of our own (tests/avr/link.c). The one game of the RetroAchievements set
+that uses the link connects, agrees on who starts, and gives one side the turn. Bytes go whole, and two that start at once aren't
+arbitrated bit by bit. The second's saves aren't kept.
+
+The SSD1309 and SH1106 screens follow their data sheets, in 10 checks (tests/ssdtest.c). No game here is built for either, so
+neither has been seen with one. The SSD1309's oscillator is given for one setting only, and its other steps are taken to be the SSD1306's.
+
+GDB was tried with a small program on each machine: breakpoints, stepping, the call stack, arguments, registers, a changed variable
+and a watchpoint. Reading an I/O register shows what is stored there, and not what the program would read. Watchpoints are for
+writes only, and a write of the same value isn't seen.
+
+Left in milestone 2: the sound listened to.
 
 The Uzebox's window was measured over the 43 games of the RetroAchievements set: 224 lines from line 27, and
 1464 cycles from cycle 289, which holds every game's picture but the last 3 or 4 lines of two that sit lower.
@@ -113,11 +132,15 @@ programs using the device, and now 15 ms even when the card takes 3 seconds.
 An achievement was earned in a real session: on a Retroid Pocket 5, the app signed in, the server knew the Uzebox game by its hash, and
 ordinary button presses earned its first achievement in softcore. The server doesn't know this emulator yet, so it gives no hardcore unlocks.
 
-Beside its sibling emulators it still lacks two
-players on one link (neither console has a common link cable). It has cheats, soft patches, screen colors and the
-left stick as the D-pad as they do.
+As its sibling emulators do, it has cheats, soft patches, screen colors and the
+left stick as the D-pad.
 
-Speed: the game's flash is taken apart into instructions once, when it loads, and the port the Uzebox's
+Speed: the program runs in blocks, straight lines of instructions worked out when the game loads. A block that ends before anything
+else can happen runs with nothing looked at in between, and flags that are set again before anything can see them aren't worked
+out. The results are the same to the cycle: 3,000 random programs end the same as one instruction at a time does (avrtest). On
+an RK3566 it made four Arduboy games 8 to 51% faster and six Uzebox games 24 to 33%. The figures below are from before it.
+
+The game's flash is taken apart into instructions once, when it loads, and the port the Uzebox's
 picture goes out of has a path of its own; on an RK3566 that made seven Uzebox games 43 to 55% faster. They
 run there at 129 to 157 frames a second and three Arduboy games at 204 to 882, so no recompiler is needed.
 Frames that run-ahead and online play hide aren't drawn, which also keeps them out of the Arduboy's
@@ -191,7 +214,7 @@ The serial flash, with its data and its save block. The library has games that n
 
 ## 5. Speed
 
-Done for the RK3566 with the interpreter alone, run-ahead included (Speed, above). A recompiler only if a
+Done for the RK3566 with the block interpreter alone, run-ahead included (Speed, above). A recompiler only if a
 slower machine needs one, laid out as arqGBA's.
 
 ## Sources

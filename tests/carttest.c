@@ -56,10 +56,10 @@ static void made(void) {
 	check(cartLoad(&c, uze, sizeof(uze), NULL, &why) && c.machine == CART_UZEBOX && c.flash[3] == 4 && c.flashSize == 0x10000, ".uze");
 	check(!c.mouse && !c.turns, "a .uze that asks for nothing");
 	uze[0x193] = 1;
-	uze[0x194] = 4;
-	check(cartLoad(&c, uze, sizeof(uze), NULL, &why) && c.mouse && c.turns == 3, "a .uze that asks for a mouse and a turned screen");
+	uze[0x194] = 4 | 16;
+	check(cartLoad(&c, uze, sizeof(uze), NULL, &why) && c.mouse && c.turns == 3 && c.mirror == 2, "a .uze that asks for a mouse and a turned, mirrored screen");
 	uze[0x193] = uze[0x194] = 0;
-	check(cartLoad(&c, uze, sizeof(uze), NULL, &why) && !c.mouse && !c.turns, "and the next that doesn't");
+	check(cartLoad(&c, uze, sizeof(uze), NULL, &why) && !c.mouse && !c.turns && !c.mirror, "and the next that doesn't");
 	cartGiveItself(&c, "a/GAME.UZE", uze, sizeof(uze));
 	check(!c.card, "a .uze of only a program makes no card");
 	uint8_t more[1536] = { 0 };
