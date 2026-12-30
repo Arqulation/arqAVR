@@ -51,7 +51,7 @@ changed after a restart. What the specification leaves open and is chosen here: 
 answer comes on the second byte, since one driver never looks at the first; a block follows after 4 bytes and a write
 takes 64, where real cards take longer; CMD0 also turns the CRCs off. A 7z's other files aren't put on a card yet.
 
-A second plays with its author's files as he zipped them, which has its program as a .hex: one with 28 interrupt vectors
+A second plays from its author's own zip, which has the program as a .hex: one with 28 interrupt vectors
 or more than 32 KiB is the Uzebox's. All 104 Arduboy games have 43, and all the Uzebox's but one 28, by their data sheets.
 
 Left in milestone 2: the sound listened to.
