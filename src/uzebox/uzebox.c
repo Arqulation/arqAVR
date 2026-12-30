@@ -543,12 +543,22 @@ void uzeboxReset(struct Uzebox* u) {
 void uzeboxRun(struct Uzebox* u, const uint16_t pads[2]) {
 	struct UzeboxState* const s = &u->s;
 	uint64_t const last = s->frameStart + UZEBOX_FRAME_MOST;
-	u->samples = 0;
-	u->frameDone = false;
-	s->buttons[0] = pads[0];
-	s->buttons[1] = pads[1];
+	if (!u->midFrame) {
+		u->samples = 0;
+		u->frameDone = false;
+		s->buttons[0] = pads[0];
+		s->buttons[1] = pads[1];
+	}
+	u->midFrame = false;
 	schedule(u);
 	while (!u->frameDone && s->cpu.cycles < last) {
+		if (u->debug) {
+			if (avrDebugStops(u->debug, &s->cpu, s->data, u->code, AVR_FLASH_MASK)) {
+				u->midFrame = true;
+				return;
+			}
+			s->cpu.until = s->cpu.asleep ? s->cpu.until : s->cpu.cycles + 1;
+		}
 		uzeboxCpuRun(u);
 		for (unsigned i = 0; i < UZEBOX_TIMERS; i++) {
 			catchUp(u, i);
@@ -580,6 +590,7 @@ void uzeboxLoaded(struct Uzebox* u) {
 	snesMouseLoaded(&u->mice[1]);
 	uzeKeyboardLoaded(&u->keyboard);
 	uint64_t const now = s->cpu.cycles;
+	u->midFrame = false;
 	s->frameStart = now;
 	s->soundTo = now;
 	if (s->sampleEnd < now * 3 || s->sampleEnd - now * 3 > UZEBOX_LINE) {

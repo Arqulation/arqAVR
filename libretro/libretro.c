@@ -8,6 +8,7 @@
 #include "cart/cart.h"
 #include "arduboy/arduboy.h"
 #include "uzebox/uzebox.h"
+#include "gdb.h"
 
 #include <file/archive_file.h>
 #include <file/file_path.h>
@@ -17,6 +18,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
+#include <time.h>
 #include <zlib.h>
 
 // The libretro core: the Arduboy and the Uzebox. The game's file says which it is for (cart.h). The
@@ -116,6 +118,13 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "link",
 		{ { "disabled", "Off" }, { "beside", "Screens Side by Side" }, { "below", "Screens One Above the Other" }, { NULL, NULL } },
 		"disabled" },
+	{ "arq_avr_gdb", "GDB Server", NULL,
+		"For people who write games: lets GDB on this computer stop, step and look into the program, at port 2159 "
+		"(target remote :2159). It can't be reached from elsewhere. The game stops when GDB connects, and runs slower "
+		"until it leaves. Not with linked Arduboys.",
+		NULL, "advanced",
+		{ { "disabled", "Off" }, { "enabled", "On" }, { NULL, NULL } },
+		"disabled" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 
@@ -124,6 +133,7 @@ static struct retro_core_option_v2_category categories[] = {
 	{ "video", "Video", "The Arduboy's display and light, and the Uzebox's colors." },
 	{ "input", "Input", "How your controller works the console's." },
 	{ "link", "Link", "Two Arduboys played together." },
+	{ "advanced", "Advanced", "For people who write games." },
 	{ NULL, NULL, NULL },
 };
 
@@ -518,9 +528,69 @@ static bool frameShown(void) {
 	return !environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &enabled) || enabled & RETRO_AV_ENABLE_VIDEO;
 }
 
+#define GDB_PORT 2159  // registered for it, as gdbremote
+static struct AvrDebug debug;
+static bool debugAsked;
+
+static struct GdbTarget debugTarget(void) {
+	return isUzebox() ?
+		(struct GdbTarget) { &debug, &uzebox.s.cpu, uzebox.s.data, UZEBOX_DATA, cart.flash, cart.flashSize, uzebox.s.eeprom, UZEBOX_EEPROM } :
+		(struct GdbTarget) { &debug, &arduboy.s.cpu, arduboy.s.data, ARDUBOY_DATA, cart.flash, cart.flashSize, arduboy.s.eeprom, ARDUBOY_EEPROM };
+}
+
+static void debugOption(void) {
+	static const struct OptionChoice choices[] = { { "disabled", 0 }, { "enabled", 1 } };
+	bool const on = optionChoice(environ_cb, "arq_avr_gdb", choices, sizeof(choices) / sizeof(*choices), 0) && !linked;
+	if (on != debugAsked) {
+		debugAsked = on;
+		if (!on) {
+			gdbClose();
+		} else if (!gdbOpen(GDB_PORT)) {
+			struct retro_message message = { "The GDB server didn't start: port 2159 is taken.", 240 };
+			environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+		}
+	}
+	if (!gdbAttached()) {
+		arduboy.debug = uzebox.debug = NULL;
+	}
+}
+
+// Runs the frame, or what of it a debugger lets it. False when the frame isn't over: it goes on in the next call.
+static bool runFrame(const uint16_t pads[2]) {
+	struct GdbTarget const target = debugTarget();
+	struct timespec start, now;
+	timespec_get(&start, TIME_UTC);
+	for (;;) {
+		timespec_get(&now, TIME_UTC);
+		int64_t const gone = (now.tv_sec - start.tv_sec) * 1000 + (now.tv_nsec - start.tv_nsec) / 1000000;
+		if (gdbIsOpen()) {
+			gdbServe(&target, gone >= 0 && gone < 12 ? (unsigned) (12 - gone) : 0);
+			arduboy.debug = uzebox.debug = gdbAttached() ? &debug : NULL;
+			if (gdbAttached() && debug.stopped) {
+				return false;
+			}
+		}
+		if (isUzebox()) {
+			uzeboxRun(&uzebox, pads);
+		} else {
+			arduboyRun(&arduboy, (uint8_t) pads[0]);
+		}
+		if (!(isUzebox() ? uzebox.midFrame : arduboy.midFrame)) {
+			return true;
+		}
+		gdbTell(&target);
+	}
+}
+
+static void playSilence(void) {
+	static const int16_t none[ARDUBOY_SAMPLES > UZEBOX_SAMPLES_MOST ? ARDUBOY_SAMPLES : UZEBOX_SAMPLES_MOST];
+	playMono(none, isUzebox() ? UZEBOX_SAMPLES : ARDUBOY_SAMPLES);
+}
+
 void retro_run(void) {
 	input_poll_cb();
 	optionsRefresh(environ_cb);
+	debugOption();
 	pokeCheats();
 	bool const shown = frameShown();
 	unsigned const turns = turnPicture();
@@ -537,13 +607,17 @@ void retro_run(void) {
 			}
 		}
 		uzebox.hidden = !shown;
-		uzeboxRun(&uzebox, pads);
+		bool const whole = runFrame(pads);
 		if (shown) {
 			drawUzebox();
 		} else {
 			video_cb(video, UZEBOX_WIDTH, UZEBOX_HEIGHT, UZEBOX_WIDTH * sizeof(*video));
 		}
-		playMono(uzebox.sound, uzebox.samples);
+		if (whole) {
+			playMono(uzebox.sound, uzebox.samples);
+		} else {
+			playSilence();
+		}
 		return;
 	}
 	if (linked && !secondSaved) {
@@ -551,7 +625,8 @@ void retro_run(void) {
 		memcpy(secondArduboy.s.eeprom, arduboy.s.eeprom, arduboySaveSize(&arduboy));
 		secondSaved = true;
 	}
-	uint8_t buttons[2] = { arduboyHeld(0, turns), linked ? arduboyHeld(1, turns) : 0 };
+	bool whole = true;
+	uint8_t const buttons[2] = { arduboyHeld(0, turns), linked ? arduboyHeld(1, turns) : 0 };
 	if (linked) {
 		arduboyRunLinked(&arduboy, &secondArduboy, buttons[0], buttons[1]);
 		for (unsigned i = 0; i < ARDUBOY_SAMPLES; i++) {
@@ -559,14 +634,18 @@ void retro_run(void) {
 			arduboy.sound[i] = (int16_t) (both > 32767 ? 32767 : both < -32768 ? -32768 : both);
 		}
 	} else {
-		arduboyRun(&arduboy, buttons[0]);
+		whole = runFrame((const uint16_t[2]) { buttons[0], 0 });
 	}
 	if (shown) {
 		drawArduboy();
 	} else {
 		video_cb(video, arduboysWide(), arduboysHigh(), arduboysWide() * sizeof(*video));
 	}
-	playMono(arduboy.sound, ARDUBOY_SAMPLES);
+	if (whole) {
+		playMono(arduboy.sound, ARDUBOY_SAMPLES);
+	} else {
+		playSilence();
+	}
 }
 
 // The first game in a .7z (cart.h reads a .zip itself), for the caller to free
@@ -750,6 +829,9 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 }
 
 void retro_unload_game(void) {
+	gdbClose();
+	debugAsked = false;
+	arduboy.debug = uzebox.debug = NULL;
 	cartFree(&cart);
 	cheatCount = 0;
 	loaded = false;

@@ -740,6 +740,12 @@ static void frameBegin(struct Arduboy* a, uint8_t buttons) {
 static void runTo(struct Arduboy* a, uint64_t end) {
 	struct ArduboyState* const s = &a->s;
 	while (s->cpu.cycles < end) {
+		if (a->debug) {
+			if (avrDebugStops(a->debug, &s->cpu, s->data, a->code, AVR_FLASH_MASK)) {
+				return;
+			}
+			s->cpu.until = s->cpu.asleep ? s->cpu.until : s->cpu.cycles + 1;
+		}
 		arduboyCpuRun(a);
 		for (unsigned i = 0; i < ARDUBOY_TIMERS; i++) {
 			catchUp(a, i);
@@ -791,9 +797,15 @@ static void frameEnd(struct Arduboy* a) {
 }
 
 void arduboyRun(struct Arduboy* a, uint8_t buttons) {
-	frameBegin(a, buttons);
-	runTo(a, a->s.frameStart + ARDUBOY_FRAME);
-	frameEnd(a);
+	if (!a->midFrame) {
+		frameBegin(a, buttons);
+	}
+	uint64_t const end = a->s.frameStart + ARDUBOY_FRAME;
+	runTo(a, end);
+	a->midFrame = a->s.cpu.cycles < end;
+	if (!a->midFrame) {
+		frameEnd(a);
+	}
 }
 
 void arduboyRunLinked(struct Arduboy* a, struct Arduboy* b, uint8_t buttons, uint8_t others) {
@@ -821,6 +833,7 @@ void arduboyLoaded(struct Arduboy* a) {
 	avrLoaded(&s->cpu);
 	uint64_t const now = s->cpu.cycles;
 	twiLoaded(&a->twi, now);
+	a->midFrame = false;
 	ssdLoaded(&s->display, a->screen, now);
 	// The frame starts within an instruction of the clock
 	if (s->frameStart > now || now - s->frameStart > 64) {

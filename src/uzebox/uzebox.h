@@ -8,6 +8,7 @@
 // sound itself, with two SNES pads or mice, or a keyboard.
 
 #include "avr/avr.h"
+#include "avr/debug.h"
 #include "avr/eeprom.h"
 #include "avr/timer.h"
 #include "uzebox/sdcard.h"
@@ -78,6 +79,8 @@ struct Uzebox {
 	int16_t sound[UZEBOX_SAMPLES_MOST];
 	unsigned samples;  // how many of them this frame made
 	bool frameDone;
+	struct AvrDebug* debug;  // NULL without a debugger
+	bool midFrame;           // it stopped the frame part way: Run goes on with it
 	bool hidden;       // the frame won't be shown, so the picture is left as it was; the state is the same
 	// Tests: told of each change of the sync pin
 	void (*sync)(struct Uzebox* u, uint64_t cycle, bool high);

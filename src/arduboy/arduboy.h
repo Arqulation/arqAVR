@@ -10,6 +10,7 @@
 #include "arduboy/w25q.h"
 #include "arduboy/twi.h"
 #include "avr/avr.h"
+#include "avr/debug.h"
 #include "avr/eeprom.h"
 #include "avr/timer.h"
 
@@ -77,6 +78,8 @@ struct Arduboy {
 	struct Twi twi;
 	uint64_t stopAt;        // where a turn ends while two run side by side
 	uint64_t began;
+	struct AvrDebug* debug; // NULL without a debugger
+	bool midFrame;          // it stopped the frame part way: Run goes on with it
 	int16_t sound[ARDUBOY_SAMPLES];
 	uint32_t high[2][ARDUBOY_SAMPLES];  // cycles each speaker pin was high in each sample
 	// The light: how much of the last frame its red, green and blue were on, of 255
