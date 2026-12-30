@@ -641,7 +641,7 @@ void arduboyInit(struct Arduboy* a, const uint8_t* flash) {
 	avrMakeOps();
 	memset(a, 0, sizeof(*a));
 	a->flash = flash;
-	avrDecode(a->code, flash, AVR_FLASH_MASK, 0, 0x4000);
+	avrDecode(a->code, flash, AVR_FLASH_MASK);
 	memset(a->s.eeprom, 0xFF, sizeof(a->s.eeprom));
 	a->s.noise = 0x2545F491;
 	ssdReset(&a->s.display);

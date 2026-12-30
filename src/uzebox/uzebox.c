@@ -495,7 +495,7 @@ void uzeboxInit(struct Uzebox* u, const uint8_t* flash) {
 	avrMakeOps();
 	memset(u, 0, sizeof(*u));
 	u->flash = flash;
-	avrDecode(u->code, flash, AVR_FLASH_MASK, 0, 0x8000);
+	avrDecode(u->code, flash, AVR_FLASH_MASK);
 	memset(u->s.eeprom, 0xFF, sizeof(u->s.eeprom));
 	u->s.noise = 0x2545F491;
 	spiRamReset(&u->s.ram);

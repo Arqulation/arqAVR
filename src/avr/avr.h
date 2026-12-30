@@ -57,12 +57,25 @@ struct Avr {
 	X(RCALL, 0xF000, 0xD000) X(LDI, 0xF000, 0xE000) X(BRBS, 0xFC00, 0xF000) X(BRBC, 0xFC00, 0xF400) \
 	X(BLD, 0xFE08, 0xF800) X(BST, 0xFE08, 0xFA00) X(SBRC, 0xFE08, 0xFC00) X(SBRS, 0xFE08, 0xFE00)
 
+// The instructions that do nothing to SREG but set some of C, Z, N, V, S and H, and which of them. Each has two more
+// forms, for where the program sets those again before anything can look: one that leaves them all alone, and one
+// that sets only C.
+#define AVR_FLAG_OPS(X) \
+	X(ADD, 0x3F) X(ADC, 0x3F) X(SUB, 0x3F) X(SUBI, 0x3F) X(SBC, 0x3F) X(SBCI, 0x3F) X(CP, 0x3F) X(CPI, 0x3F) X(CPC, 0x3F) \
+	X(NEG, 0x3F) X(AND, 0x1E) X(ANDI, 0x1E) X(OR, 0x1E) X(ORI, 0x1E) X(EOR, 0x1E) X(INC, 0x1E) X(DEC, 0x1E) X(COM, 0x1F) \
+	X(LSR, 0x1F) X(ROR, 0x1F) X(ASR, 0x1F) X(ADIW, 0x1F) X(SBIW, 0x1F) X(MUL, 0x03) X(MULS, 0x03) X(MULSU, 0x03) \
+	X(FMUL, 0x03) X(FMULS, 0x03) X(FMULSU, 0x03)
+
 enum AvrOp {
 	AVR_RESERVED,
 #define AVR_ENUM(name, mask, value) AVR_##name,
 	AVR_OPS(AVR_ENUM)
 #undef AVR_ENUM
-	AVR_OP_COUNT
+	AVR_OP_COUNT,
+#define AVR_ENUM(name, flags) AVR_##name##_QUIET, AVR_##name##_CARRY,
+	AVR_FLAG_OPS(AVR_ENUM)
+#undef AVR_ENUM
+	AVR_FORM_COUNT
 };
 
 // Which instruction each opcode is (enum AvrOp), once avrMakeOps has run
@@ -72,7 +85,7 @@ void avrMakeOps(void);
 // A word of flash taken apart, as the instruction that starts there: picking the fields out of an opcode as it
 // runs took longer than most instructions. Which fields an instruction has is in avrDecode.
 struct AvrCode {
-	uint8_t op;  // enum AvrOp
+	uint8_t op;  // enum AvrOp, in the form that serves when its block runs whole
 	uint8_t a;   // Rd, a pair's low register, an I/O register's data address, or the bits of SREG
 	union {
 		struct {
@@ -81,11 +94,26 @@ struct AvrCode {
 		};
 		uint16_t w;        // an address, or how far a jump goes from the word after it
 	};
+	// The cycles from here to the start of its block's last instruction, or AVR_NO_BLOCK. A block is a straight
+	// line of instructions up to one that can go elsewhere, sleep, or let an interrupt in.
+	uint16_t before;
 };
+enum { AVR_NO_BLOCK = 0xFFFF };
 
-// Takes the flash apart, count words from first, once avrMakeOps has run. mask is the flash's size less one, in
-// bytes. A change to a word also changes what the one before it is.
-void avrDecode(struct AvrCode* code, const uint8_t* flash, uint32_t mask, uint32_t first, uint32_t count);
+// Takes the flash apart, once avrMakeOps has run. mask is its size less one, in bytes.
+void avrDecode(struct AvrCode* code, const uint8_t* flash, uint32_t mask);
+
+// The instructions that end a block
+static inline bool avrEnds(enum AvrOp op) {
+	switch (op) {
+	case AVR_RJMP: case AVR_JMP: case AVR_IJMP: case AVR_EIJMP: case AVR_RCALL: case AVR_CALL: case AVR_ICALL: case AVR_EICALL:
+	case AVR_RET: case AVR_RETI: case AVR_BRBS: case AVR_BRBC: case AVR_CPSE: case AVR_SBRC: case AVR_SBRS: case AVR_SBIC:
+	case AVR_SBIS: case AVR_SBI: case AVR_CBI: case AVR_SLEEP: case AVR_WDR: case AVR_SPM:
+		return true;
+	default:
+		return false;
+	}
+}
 
 // Whether the instruction is two words long
 static inline bool avrIsLong(uint16_t op) {

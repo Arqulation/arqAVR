@@ -19,6 +19,7 @@ struct Bare {
 	struct AvrCode code[0x8000];
 	uint64_t readAt, writeAt;
 	unsigned writes;
+	bool tricky;
 };
 
 static uint8_t ioRead(struct Bare* m, uint16_t a) {
@@ -30,6 +31,11 @@ static void ioWrite(struct Bare* m, uint16_t a, uint8_t v) {
 	m->writeAt = m->cpu.cycles;
 	m->writes++;
 	m->data[a] = v;
+	if (m->tricky && !(a & 7)) {
+		m->cpu.irq |= 1ull << (1 + (v & 15));
+	} else if (m->tricky && !(a & 3) && m->cpu.until > m->cpu.cycles + 5) {
+		m->cpu.until = m->cpu.cycles + 5;
+	}
 }
 
 #define AVR_NAME(x) bare##x
@@ -69,7 +75,8 @@ static void check(bool ok, const char* what, unsigned x, unsigned y) {
 static void put(unsigned word, unsigned op) {
 	b.flash[word * 2] = (uint8_t) op;
 	b.flash[word * 2 + 1] = (uint8_t) (op >> 8);
-	avrDecode(b.code, b.flash, AVR_FLASH_MASK, word - 1, 2);
+	// Of the flash, the eight words around it: the rest is as it was
+	avrDecode(b.code + (word & ~7u), b.flash + (word & ~7u) * 2, 15);
 }
 
 // Runs one instruction at word 0x100, and gives its cycles
@@ -77,7 +84,9 @@ static unsigned run(unsigned op) {
 	put(0x100, op);
 	b.cpu.pc = 0x100;
 	b.cpu.cycles = 1000;
-	bareStep(&b, &(&b)->cpu);
+	struct bareLocal local = { .cpu = b.cpu };
+	bareStep(&b, &local.cpu);
+	b.cpu = local.cpu;
 	return (unsigned) (b.cpu.cycles - 1000);
 }
 
@@ -378,7 +387,7 @@ static void flow(void) {
 
 static void interrupts(void) {
 	memset(b.flash, 0, sizeof(b.flash));
-	avrDecode(b.code, b.flash, AVR_FLASH_MASK, 0, 0x8000);
+	avrDecode(b.code, b.flash, AVR_FLASH_MASK);
 	put(0x100, 0x9478);  // SEI, then NOPs
 	put(2 * 5, 0x9518);  // vector 5: RETI
 	b.cpu = (struct Avr) { .pc = 0x100, .sp = 0x4FF, .irq = 1ull << 9 | 1ull << 5, .until = 2 };
@@ -406,6 +415,59 @@ static void interrupts(void) {
 	check(!b.cpu.asleep && b.cpu.cycles == 58 && b.cpu.pc == 10, "waking takes 4 more", b.cpu.pc, 0);
 }
 
+// Random programs, run in blocks and then one instruction at a time: all of it has to end the same. Some writes to
+// I/O ask for an interrupt or bring the next stop nearer, as a machine's do.
+static void blocks(void) {
+	static struct Bare start, whole;
+	static bool seen[0x100];
+	for (unsigned round = 0; round < 3000; round++) {
+		memset(&b, 0, sizeof(b));
+		for (unsigned i = 0; i < sizeof(b.flash); i += 2) {
+			// Mostly what sets and reads flags, with some of everything
+			unsigned const kind = rnd() % 8, op = kind < 5 ? rnd() % 0x8000 : kind < 6 ? 0x9400 | (rnd() & 0x1FF) : rnd() & 0xFFFF;
+			b.flash[i] = (uint8_t) op;
+			b.flash[i + 1] = (uint8_t) (op >> 8);
+		}
+		avrDecode(b.code, b.flash, AVR_FLASH_MASK);
+		for (unsigned i = 0; i < 0x500; i++) {
+			b.data[i] = (uint8_t) rnd();
+		}
+		b.cpu = (struct Avr) { .pc = (uint16_t) rnd(), .sp = (uint16_t) (0x100 + rnd() % 0x400), .sreg = (uint8_t) rnd() };
+		b.tricky = true;
+		start = b;
+		for (unsigned way = 0; way < 2; way++) {
+			b = start;
+			for (unsigned i = 0; way && i < 0x8000; i++) {
+				b.code[i].before = AVR_NO_BLOCK;
+			}
+			uint32_t const was = seed;
+			seed = round + 1;
+			for (unsigned stop = 0; stop < 40; stop++) {
+				b.cpu.until = b.cpu.cycles + 1 + rnd() % 90;
+				if (!(rnd() % 4)) {
+					b.cpu.irq |= 1ull << (1 + rnd() % 20);
+				}
+				bareRun(&b);
+			}
+			seed = was;
+			if (!way) {
+				whole = b;
+			}
+		}
+		check(!memcmp(&b.cpu, &whole.cpu, sizeof(b.cpu)) && !memcmp(b.data, whole.data, sizeof(b.data)) && b.readAt == whole.readAt
+		      && b.writeAt == whole.writeAt && b.writes == whole.writes, "blocks", round, b.cpu.pc);
+		for (unsigned i = 0; i < 0x8000; i++) {
+			seen[start.code[i].op] = true;
+		}
+	}
+	for (unsigned i = 1; i < AVR_OP_COUNT; i++) {
+		check(seen[i], "every instruction was in a program", i, 0);
+	}
+#define FORMS(name, flags) check(seen[AVR_##name##_QUIET] && (seen[AVR_##name##_CARRY] || !((flags) & AVR_C)), "both forms of " #name, 0, 0);
+	AVR_FLAG_OPS(FORMS)
+#undef FORMS
+}
+
 int main(int argc, char** argv) {
 	avrMakeOps();
 	if (argc > 1 && !strcmp(argv[1], "ops")) {
@@ -427,6 +489,7 @@ int main(int argc, char** argv) {
 	bitsAndIo();
 	flow();
 	interrupts();
+	blocks();
 	printf("%u checks, %u failed\n", checks, failed);
 	return failed != 0;
 }

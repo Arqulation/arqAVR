@@ -38,6 +38,13 @@
 #define AVR_INLINE static inline __attribute__((always_inline))
 #endif
 
+// What Run works on. io: something was read or written that may have changed what Run waits for
+struct AVR_NAME(Local) {
+	struct Avr cpu;
+	bool io;
+};
+#define AVR_TOUCHED(c) (((struct AVR_NAME(Local)*) (c))->io = true)
+
 AVR_INLINE uint8_t AVR_NAME(Read)(AVR_MACHINE* m, struct Avr* c, uint16_t a) {
 	if (a >= 0x100 || a < 0x20) {
 		return a < AVR_DATA_END ? AVR_DATA(m)[a] : 0;
@@ -58,6 +65,7 @@ AVR_INLINE uint8_t AVR_NAME(Read)(AVR_MACHINE* m, struct Avr* c, uint16_t a) {
 		AVR_CPU(m) = *c;
 		uint8_t const v = AVR_IO_READ(m, a);
 		*c = AVR_CPU(m);
+		AVR_TOUCHED(c);
 		return v;
 	}
 	}
@@ -66,6 +74,7 @@ AVR_INLINE uint8_t AVR_NAME(Read)(AVR_MACHINE* m, struct Avr* c, uint16_t a) {
 AVR_INLINE void AVR_NAME(SetSreg)(struct Avr* c, uint8_t v) {
 	c->hold |= (v & ~c->sreg & AVR_I) != 0;
 	c->sreg = v;
+	AVR_TOUCHED(c);
 }
 
 AVR_INLINE void AVR_NAME(Write)(AVR_MACHINE* m, struct Avr* c, uint16_t a, uint8_t v) {
@@ -89,6 +98,7 @@ AVR_INLINE void AVR_NAME(Write)(AVR_MACHINE* m, struct Avr* c, uint16_t a, uint8
 		AVR_CPU(m) = *c;
 		AVR_IO_WRITE(m, a, v);
 		*c = AVR_CPU(m);
+		AVR_TOUCHED(c);
 	}
 }
 
@@ -202,11 +212,11 @@ AVR_INLINE void AVR_NAME(AddWord)(AVR_MACHINE* m, struct Avr* c, const struct Av
 	c->cycles += 2;
 }
 
-AVR_INLINE void AVR_NAME(Step)(AVR_MACHINE* m, struct Avr* c) {
+// One instruction, with the program counter already past its first word
+AVR_INLINE void AVR_NAME(Do)(AVR_MACHINE* m, struct Avr* c, const struct AvrCode* i, enum AvrOp op) {
 	uint8_t* const r = AVR_DATA(m);
-	const struct AvrCode* const i = &AVR_CODE(m)[c->pc++ & (AVR_FLASH_MASK >> 1)];
 	enum { X = 26, Y = 28, Z = 30 };
-	switch ((enum AvrOp) i->op) {
+	switch (op) {
 	case AVR_ADD: r[i->a] = AVR_NAME(Add)(c, r[i->a], r[i->b], 0); c->cycles++; break;
 	case AVR_ADC: r[i->a] = AVR_NAME(Add)(c, r[i->a], r[i->b], c->sreg & AVR_C); c->cycles++; break;
 	case AVR_SUB: r[i->a] = AVR_NAME(Sub)(c, r[i->a], r[i->b], 0); c->cycles++; break;
@@ -241,8 +251,8 @@ AVR_INLINE void AVR_NAME(Step)(AVR_MACHINE* m, struct Avr* c) {
 	case AVR_MOV: r[i->a] = r[i->b]; c->cycles++; break;
 	case AVR_MOVW: AVR_NAME(SetPair)(m, i->a, AVR_NAME(Pair)(m, i->b)); c->cycles++; break;
 	case AVR_LDI: r[i->a] = i->b; c->cycles++; break;
-	case AVR_LDS: r[i->a] = (c->pc++, AVR_NAME(Load)(m, c, i->w)); break;
-	case AVR_STS: c->pc++; AVR_NAME(Store)(m, c, i->w, r[i->a]); break;
+	case AVR_LDS: r[i->a] = AVR_NAME(Load)(m, c, i->w); break;
+	case AVR_STS: AVR_NAME(Store)(m, c, i->w, r[i->a]); break;
 #define AVR_POINTER(name, pair) \
 	case AVR_LD##name##I: { uint16_t const a = AVR_NAME(Pair)(m, pair); AVR_NAME(SetPair)(m, pair, (uint16_t) (a + 1)); r[i->a] = AVR_NAME(Load)(m, c, a); break; } \
 	case AVR_LD##name##D: { uint16_t const a = (uint16_t) (AVR_NAME(Pair)(m, pair) - 1); AVR_NAME(SetPair)(m, pair, a); r[i->a] = AVR_NAME(Load)(m, c, a); break; } \
@@ -314,19 +324,57 @@ AVR_INLINE void AVR_NAME(Step)(AVR_MACHINE* m, struct Avr* c) {
 	case AVR_NOP:
 	case AVR_BREAK:
 	case AVR_RESERVED:
-	case AVR_OP_COUNT:
+		c->cycles++;
+		break;
+	default:
+		break;
+	}
+}
+
+// One instruction alone, every flag set
+AVR_INLINE void AVR_NAME(Step)(AVR_MACHINE* m, struct Avr* c) {
+	const struct AvrCode* const i = &AVR_CODE(m)[c->pc++ & (AVR_FLASH_MASK >> 1)];
+	c->pc = (uint16_t) (c->pc + (i->op == AVR_LDS || i->op == AVR_STS));
+	switch ((enum AvrOp) i->op) {
+#define AVR_ONE(name, mask, value) case AVR_##name: AVR_NAME(Do)(m, c, i, AVR_##name); break;
+	AVR_OPS(AVR_ONE)
+#undef AVR_ONE
+#define AVR_ONE(name, flags) case AVR_##name##_QUIET: case AVR_##name##_CARRY: AVR_NAME(Do)(m, c, i, AVR_##name); break;
+	AVR_FLAG_OPS(AVR_ONE)
+#undef AVR_ONE
+	default:
 		c->cycles++;
 		break;
 	}
 }
 
 // Runs until an instruction would start at or after until.
-static void AVR_NAME(Run)(AVR_MACHINE* m) {
-	struct Avr local = AVR_CPU(m);
-	struct Avr* const c = &local;
+//
+// It goes block by block (struct AvrCode). A block runs with nothing looked at between its instructions, when its last
+// one starts before until and no interrupt can be taken; after I/O it is left early, since either may have changed. Each
+// instruction jumps to the next one's code itself, which a host's branch predictor follows better than one jump for all.
+static __attribute__((noinline)) void AVR_NAME(Run)(AVR_MACHINE* m) {
+	static const void* const forms[AVR_FORM_COUNT] = {
+		[AVR_RESERVED] = &&NOP, [AVR_OP_COUNT] = &&NOP,
+#define AVR_ONE(name, mask, value) [AVR_##name] = &&name,
+		AVR_OPS(AVR_ONE)
+#undef AVR_ONE
+#define AVR_ONE(name, flags) [AVR_##name##_QUIET] = &&name##_QUIET, [AVR_##name##_CARRY] = &&name##_CARRY,
+		AVR_FLAG_OPS(AVR_ONE)
+#undef AVR_ONE
+	};
+	struct AVR_NAME(Local) local = { .cpu = AVR_CPU(m) };
+	struct Avr* const c = &local.cpu;
+	const struct AvrCode* i;
+	uint16_t wrapped;  // the program counter's bits past the flash's size
+next:
 	while (c->cycles < c->until) {
-		if (__builtin_expect(!(c->irq | c->asleep), 1)) {
+		if (__builtin_expect(!c->asleep && (!c->irq || !(c->sreg & AVR_I)), 1)) {
+			i = &AVR_CODE(m)[c->pc & (AVR_FLASH_MASK >> 1)];
 			c->hold = false;
+			if (__builtin_expect(c->cycles + i->before < c->until && i->before != AVR_NO_BLOCK, 1)) {
+				goto block;
+			}
 			AVR_NAME(Step)(m, c);
 			continue;
 		}
@@ -352,5 +400,48 @@ static void AVR_NAME(Run)(AVR_MACHINE* m) {
 		c->hold = false;
 		AVR_NAME(Step)(m, c);
 	}
-	AVR_CPU(m) = local;
+	AVR_CPU(m) = local.cpu;
+	return;
+
+block:
+	wrapped = c->pc & (uint16_t) ~(AVR_FLASH_MASK >> 1);
+	local.io = false;
+	goto *forms[i->op];
+#define AVR_AFTER(words) c->pc = (uint16_t) (wrapped + (i - AVR_CODE(m)) + (words))
+#define AVR_ONE(name, mask, value) \
+	name: { \
+		bool const wide = AVR_##name == AVR_LDS || AVR_##name == AVR_STS; \
+		if (avrEnds(AVR_##name)) { \
+			AVR_AFTER(1); \
+			AVR_NAME(Do)(m, c, i, AVR_##name); \
+			goto next; \
+		} \
+		AVR_NAME(Do)(m, c, i, AVR_##name); \
+		if (__builtin_expect(local.io, 0)) { \
+			AVR_AFTER(1 + wide); \
+			goto next; \
+		} \
+		i += 1 + wide; \
+		goto *forms[i->op]; \
+	}
+	AVR_OPS(AVR_ONE)
+#undef AVR_ONE
+#define AVR_ONE(name, flags) \
+	name##_QUIET: { \
+		uint8_t const was = c->sreg; \
+		AVR_NAME(Do)(m, c, i, AVR_##name); \
+		c->sreg = was; \
+		i++; \
+		goto *forms[i->op]; \
+	} \
+	name##_CARRY: { \
+		uint8_t const was = c->sreg; \
+		AVR_NAME(Do)(m, c, i, AVR_##name); \
+		c->sreg = (uint8_t) ((was & ~AVR_C) | (c->sreg & AVR_C)); \
+		i++; \
+		goto *forms[i->op]; \
+	}
+	AVR_FLAG_OPS(AVR_ONE)
+#undef AVR_ONE
+#undef AVR_AFTER
 }
