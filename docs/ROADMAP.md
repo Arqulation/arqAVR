@@ -54,7 +54,23 @@ takes 64, where real cards take longer; CMD0 also turns the CRCs off. A 7z's oth
 A second plays from its author's own zip, which has the program as a .hex: one with 28 interrupt vectors
 or more than 32 KiB is the Uzebox's. All 104 Arduboy games have 43, and all the Uzebox's but one 28, by their data sheets.
 
-Left in milestone 2: the sound listened to.
+The SNES mouse follows the fullsnes document's wire format and the kernel's own use of it (src/uzebox/snesmouse.c), in 8 checks and
+397 frames of movement by a program of our own (tests/avr/mouse.c). The kernel's two demos that use it, built from its source,
+find it, move by it and take its clicks. Its two faster sensitivities speed the ball up by curves nobody published, so here
+all three count the same. It is moved by the frontend's mouse, the left stick or the D-pad; the app's netplay
+carries the last two only.
+
+A pad's line stays low once its 16 bits are sent, as the kernel and fullsnes both say, which tells a program that one is there.
+Until after 0.1 it went high, so programs that ask were told no pad was plugged in.
+Against 0.1, 400 frames of each game of both sets are the same but for 16 of the Uzebox's, which note the pads or run a few cycles
+apart; six of those, two that differed oddly among them, look the same after 1500 frames.
+
+A .uze's header can ask for a mouse and for the screen to be turned, and both are done by default. Its mirroring isn't.
+Turned pictures have the right shape in the app and in RetroArch, and the Arduboy's D-pad turns with its picture.
+
+The Uzebox's states are version 2 since the mouse; 0.1's load, with the mouse at rest. The Arduboy's are still version 1.
+
+Left in milestone 2: the sound listened to; the PS/2 keyboard.
 
 The Uzebox's window was measured over the 43 games of the RetroAchievements set: 224 lines from line 27, and
 1464 cycles from cycle 289, which holds every game's picture but the last 3 or 4 lines of two that sit lower.

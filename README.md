@@ -4,7 +4,10 @@ An emulator of the Arduboy and the Uzebox, as a libretro core and a standalone a
 both run. docs/ROADMAP.md says where it stands.
 
 - The Arduboy with its display's own refresh, scrolling, contrast and RGB light, and the FX's flash chip
-- The Uzebox with two SNES pads and the 128K SPI RAM and an SD card
+- The Uzebox with two SNES pads or mice, the 128K SPI RAM and an SD card. A game whose file asks for a mouse gets one in port 1;
+  for others, choose Uzebox Mouse as the port's device. Your own mouse moves it, and so do the left stick and the D-pad, with
+  B and A as its buttons
+- The picture turned a quarter, a half or three quarters, for games played with the screen on its side
 - Greys that games make by flickering held still, screen colors, the left stick as the D-pad
 - Saves, exact save states, RetroAchievements, soft patches
 - Cheats: `0123:63`, an address in RAM and what to put there (2, 4 or 8 digits, the lowest byte first in memory);

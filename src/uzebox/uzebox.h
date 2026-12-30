@@ -5,12 +5,13 @@
 #define UZEBOX_H
 
 // The Uzebox: an ATmega644 at eight times NTSC's colour clock, whose program makes the picture and the
-// sound itself, with two SNES pads.
+// sound itself, with two SNES pads or mice.
 
 #include "avr/avr.h"
 #include "avr/eeprom.h"
 #include "avr/timer.h"
 #include "uzebox/sdcard.h"
+#include "uzebox/snesmouse.h"
 #include "uzebox/spiram.h"
 
 #include <stdbool.h>
@@ -67,6 +68,9 @@ struct Uzebox {
 	struct AvrCode code[0x8000];  // the flash taken apart
 	struct SdImage cardImage;
 	struct UzeboxState s;
+	// Also part of a saved state, after all of s: the mice came later than the first states
+	struct SnesMouse mice[2];
+	bool moused[2];    // whether the port has a mouse in place of a pad; not saved
 	uint8_t picture[UZEBOX_HEIGHT][UZEBOX_WIDTH];  // as the port has it: blue 2 bits, green 3, red 3
 	int16_t sound[UZEBOX_SAMPLES_MOST];
 	unsigned samples;  // how many of them this frame made
@@ -87,6 +91,8 @@ void uzeboxReset(struct Uzebox* u);
 // Runs a frame with these buttons down on each pad, bit n the nth the pad shifts out (B, Y, Select,
 // Start, up, down, left, right, A, X, L, R).
 void uzeboxRun(struct Uzebox* u, const uint16_t pads[2]);
+// Puts a mouse or a pad in a port
+void uzeboxPlugMouse(struct Uzebox* u, unsigned port, bool mouse);
 // After a state is put back: every field brought into the range the machine can hold
 void uzeboxLoaded(struct Uzebox* u);
 

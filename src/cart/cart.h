@@ -30,6 +30,8 @@ struct Cart {
 	uint8_t* card;                   // the start of the Uzebox's SD card, zeros after it; NULL without
 	size_t cardSize;
 	uint32_t cardSectors;            // the whole card's
+	bool mouse;                      // the .uze header asks for a mouse
+	uint8_t turns;                   // and for the screen to be turned, in quarters clockwise
 };
 
 // Reads a game: Intel HEX (.hex), an .arduboy package, a .uze, or a .zip holding any of them. wanted is

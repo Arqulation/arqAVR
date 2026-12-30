@@ -237,10 +237,13 @@ static void portA(struct Uzebox* u, uint8_t v) {
 	d[PORTA] = v;
 	// PA2 latches the pads' buttons, PA3's rise moves each to its next
 	for (unsigned i = 0; i < 2; i++) {
-		if (v & 4) {
+		if (u->moused[i]) {
+			snesMouseLines(&u->mice[i], was & 4, v & 4, v & 8 && !(was & 8));
+		} else if (v & 4) {
 			u->s.pads[i] = u->s.buttons[i];
 		} else if (v & 8 && !(was & 8)) {
-			u->s.pads[i] >>= 1;
+			// The register's input is tied low, by which programs know a pad is there once it has sent its 16 bits
+			u->s.pads[i] = (uint16_t) (u->s.pads[i] >> 1 | 0x8000);
 		}
 	}
 }
@@ -292,7 +295,8 @@ static uint8_t ioRead(struct Uzebox* u, uint16_t at) {
 	switch (at) {
 	case PINA: case PINB: case PINC: case PIND: {
 		// A pad pulls its line low for a button that is down
-		uint8_t const in = at == PINA ? (uint8_t) ~((u->s.pads[0] & 1) | (u->s.pads[1] & 1) << 1) : 0xFF;
+		uint32_t const pad1 = u->moused[0] ? u->mice[0].bits : u->s.pads[0], pad2 = u->moused[1] ? u->mice[1].bits : u->s.pads[1];
+		uint8_t const in = at == PINA ? (uint8_t) ~((pad1 & 1) | (pad2 & 1) << 1) : 0xFF;
 		return (uint8_t) ((d[at + 2] & d[at + 1]) | (in & ~d[at + 1]));
 	}
 	case TIFR0: case TIFR1: case TIFR2:
@@ -514,6 +518,13 @@ size_t uzeboxSaveSize(const struct Uzebox* u) {
 	return UZEBOX_EEPROM + (u->cardImage.sectors ? sizeof(u->s.cardChanged) : 0);
 }
 
+void uzeboxPlugMouse(struct Uzebox* u, unsigned port, bool mouse) {
+	if (mouse != u->moused[port]) {
+		u->moused[port] = mouse;
+		memset(&u->mice[port], 0, sizeof(u->mice[port]));
+	}
+}
+
 void uzeboxReset(struct Uzebox* u) {
 	chipReset(u, 2);
 }
@@ -554,6 +565,8 @@ void uzeboxRun(struct Uzebox* u, const uint16_t pads[2]) {
 void uzeboxLoaded(struct Uzebox* u) {
 	struct UzeboxState* const s = &u->s;
 	avrLoaded(&s->cpu);
+	snesMouseLoaded(&u->mice[0]);
+	snesMouseLoaded(&u->mice[1]);
 	uint64_t const now = s->cpu.cycles;
 	s->frameStart = now;
 	s->soundTo = now;

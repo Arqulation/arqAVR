@@ -19,7 +19,7 @@ if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/arqulators/CMakeLists.txt)
 endif()
 add_subdirectory(arqulators)
 
-add_library(avr-machines STATIC src/avr/avr.c src/avr/timer.c src/avr/eeprom.c src/arduboy/ssd1306.c src/arduboy/w25q.c src/cart/cart.c src/arduboy/arduboy.c src/uzebox/uzebox.c src/uzebox/spiram.c src/uzebox/sdcard.c src/cart/card.c)
+add_library(avr-machines STATIC src/avr/avr.c src/avr/timer.c src/avr/eeprom.c src/arduboy/ssd1306.c src/arduboy/w25q.c src/cart/cart.c src/arduboy/arduboy.c src/uzebox/uzebox.c src/uzebox/spiram.c src/uzebox/snesmouse.c src/uzebox/sdcard.c src/cart/card.c)
 target_include_directories(avr-machines PUBLIC src)
 target_link_libraries(avr-machines PUBLIC ZLIB::ZLIB m)
 target_compile_options(avr-machines PRIVATE -O3)

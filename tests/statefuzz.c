@@ -98,6 +98,14 @@ int main(int argc, char** argv) {
 		alarm(5);
 		for (unsigned i = 0; i < 3; i++) {
 			static uint8_t picture[64][128];
+			if (!ardu) {
+				uzeboxPlugMouse(&u, round & 1, true);
+				uzeboxPlugMouse(&u, ~round & 1, false);
+				if (!i) {
+					damage((uint8_t*) u.mice, sizeof(u.mice));
+				}
+				snesMouseMove(&u.mice[round & 1], (int) pick(60000) - 30000, (int) pick(60000) - 30000, pick(4));
+			}
 			if (ardu) {
 				if (!i) {
 					arduboyLoaded(&a);

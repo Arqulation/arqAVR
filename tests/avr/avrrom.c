@@ -12,6 +12,7 @@
 // prints the results it left in the EEPROM. 0 when all are 1 and the program reached its end.
 // avrrom uzebox program.bin card.img [after.img]: with that SD card in, and the card as it was left.
 // avrrom light light.bin: the light at each of that program's steps.
+// avrrom mouse mouse.bin: that program's results, and what it made of a mouse moved about.
 
 static int lightSteps(const uint8_t* flash) {
 	static const uint8_t expected[9][3] = {
@@ -42,6 +43,37 @@ static int lightSteps(const uint8_t* flash) {
 	return bad || seen != 0x3FE;
 }
 
+static int mouseSteps(const uint8_t* flash) {
+	static struct Uzebox u;
+	uzeboxInit(&u, flash);
+	uzeboxPlugMouse(&u, 0, true);
+	unsigned bad = 0, done = 0;
+	int x = 0, y = 0;
+	uint16_t const pads[2] = { 0xFFF, 0x0A5 };
+	for (unsigned i = 0; i < 400; i++) {
+		// Every size from none to as much as fits, both ways, in quarters of a count too; then rest
+		int const right = !u.s.data[0x3E] || i >= 390 ? 0 : (int) (i * 7919 % 25401) - 12700, down = i % 3 ? right / -4 : right;
+		snesMouseMove(&u.mice[0], right, down, i & 3);
+		x += right;
+		y += down;
+		uzeboxRun(&u, pads);
+		if (u.s.data[0x3E]) {
+			int16_t seen[2];
+			memcpy(seen, u.s.data + 0x800, 4);
+			// Less than a count is still to come
+			bad += abs(seen[0] * 100 - x) >= 100 || abs(seen[1] * 100 - y) >= 100;
+			bad += done > 2 && (u.s.data[0x804] != ((i & 1) << 1 | (i >> 1 & 1)) || memcmp(u.s.data + 0x806, &pads[1], 2));
+			done++;
+		}
+	}
+	unsigned good = 0;
+	while (u.s.eeprom[good] == 1) {
+		good++;
+	}
+	printf("mouse: %u of 8 checks right, %u frames followed, %u wrong%s\n", good, done, bad, u.s.eeprom[63] == 0xA5 ? "" : ", not finished");
+	return good != 8 || bad || done < 300 || u.s.eeprom[63] != 0xA5;
+}
+
 int main(int argc, char** argv) {
 	static uint8_t flash[0x10000];
 	memset(flash, 0xFF, sizeof(flash));
@@ -54,6 +86,9 @@ int main(int argc, char** argv) {
 	fclose(f);
 	if (light) {
 		return lightSteps(flash);
+	}
+	if (!strcmp(argv[1], "mouse")) {
+		return mouseSteps(flash);
 	}
 	const uint8_t* eeprom;
 	if (ardu) {

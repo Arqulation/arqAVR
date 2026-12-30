@@ -255,6 +255,8 @@ static bool readUze(struct Cart* cart, const uint8_t* data, size_t size, const c
 	cart->flashSize = UZEBOX_FLASH;
 	memcpy(cart->flash, data + UZE_HEADER, program);
 	cart->programEnd = program;
+	cart->mouse = data[0x193] & 1;
+	cart->turns = data[0x194] & 1 ? 1 : data[0x194] & 2 ? 2 : data[0x194] & 4 ? 3 : 0;
 	return true;
 }
 
