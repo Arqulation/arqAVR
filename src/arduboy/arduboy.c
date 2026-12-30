@@ -179,7 +179,7 @@ static void wordWrite(struct Arduboy* a, unsigned timer, unsigned reg, uint8_t v
 		r[reg] = v;
 		timerWordMode(&a->s.timers[timer], r[0], r[1]);
 	} else if (reg >= 4) {
-		timerWordWrite(&a->s.timers[timer], &a->s.temp[timer], reg, v);
+		timerWordWrite(&a->s.timers[timer], &a->s.temp[timer], reg, v, a->s.cpu.cycles, timer >= ARDUBOY_T3 ? edge : NULL, a);
 	}
 }
 
@@ -497,7 +497,7 @@ static void ioWrite(struct Arduboy* a, uint16_t at, uint8_t v) {
 		timerByteMode(&t[ARDUBOY_T0], d[TCCR0A], d[TCCR0B], timerPrescale);
 		lightChanged(a);
 		break;
-	case TCNT0: catchUp(a, ARDUBOY_T0); timerCount(&t[ARDUBOY_T0], v); break;
+	case TCNT0: catchUp(a, ARDUBOY_T0); timerCount(&t[ARDUBOY_T0], v, a->s.cpu.cycles, NULL, NULL); break;
 	case OCR0A: case OCR0B:
 		catchUp(a, ARDUBOY_T0);
 		d[at] = v;
@@ -516,7 +516,7 @@ static void ioWrite(struct Arduboy* a, uint16_t at, uint8_t v) {
 		break;
 	case TCNT4:
 		catchUp(a, ARDUBOY_T4);
-		timerCount(&t[ARDUBOY_T4], (uint16_t) ((d[TC4H] & 3) << 8 | v));
+		timerCount(&t[ARDUBOY_T4], (uint16_t) ((d[TC4H] & 3) << 8 | v), a->s.cpu.cycles, edge, a);
 		break;
 	case OCR4A: case OCR4A + 1: case OCR4D:
 		catchUp(a, ARDUBOY_T4);

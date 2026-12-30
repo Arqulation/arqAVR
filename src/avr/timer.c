@@ -193,7 +193,10 @@ void timerCompare(struct Timer* t, unsigned channel, uint16_t value) {
 	}
 }
 
-void timerCount(struct Timer* t, uint16_t value) {
+void timerCount(struct Timer* t, uint16_t value, uint64_t now, TimerEdge edge, void* user) {
+	// "A CPU write overrides (has priority over) all counter clear or count operations": the count due as this
+	// cycle ends doesn't happen, so the next one reads value
+	timerCatchUp(t, now + 1, edge, user);
 	t->count = value & t->most;
 	t->blocked = true;
 }
@@ -259,14 +262,14 @@ void timerWordMode(struct Timer* t, uint8_t ra, uint8_t rb) {
 	timerModeSet(t);
 }
 
-void timerWordWrite(struct Timer* t, uint8_t* temp, unsigned reg, uint8_t v) {
+void timerWordWrite(struct Timer* t, uint8_t* temp, unsigned reg, uint8_t v, uint64_t now, TimerEdge edge, void* user) {
 	if (reg & 1) {
 		*temp = v;
 		return;
 	}
 	uint16_t const word = (uint16_t) (*temp << 8 | v);
 	if (reg == 4) {
-		timerCount(t, word);
+		timerCount(t, word, now, edge, user);
 	} else if (reg == 6) {
 		t->capture = word;
 		if (t->topIsCapture) {

@@ -49,7 +49,8 @@ void timerCatchUp(struct Timer* t, uint64_t now, TimerEdge edge, void* user);
 uint64_t timerNext(const struct Timer* t);
 // Sets a compare value: at once, or from the slope's next turn when it does PWM.
 void timerCompare(struct Timer* t, unsigned channel, uint16_t value);
-void timerCount(struct Timer* t, uint16_t value);
+// Writes the count, in cycle now: edge and user are as for timerCatchUp.
+void timerCount(struct Timer* t, uint16_t value, uint64_t now, TimerEdge edge, void* user);
 // After slope, top or how it is found changed
 void timerModeSet(struct Timer* t);
 
@@ -65,7 +66,7 @@ void timerByteMode(struct Timer* t, uint8_t ra, uint8_t rb, const uint16_t presc
 void timerWordMode(struct Timer* t, uint8_t ra, uint8_t rb);
 // A 16-bit timer's TCNT, ICR and OCR bytes, reg counted from TCCRA (4 to 13). temp is the byte that
 // makes an access whole.
-void timerWordWrite(struct Timer* t, uint8_t* temp, unsigned reg, uint8_t v);
+void timerWordWrite(struct Timer* t, uint8_t* temp, unsigned reg, uint8_t v, uint64_t now, TimerEdge edge, void* user);
 uint8_t timerWordRead(const struct Timer* t, uint8_t* temp, unsigned reg);
 
 #endif

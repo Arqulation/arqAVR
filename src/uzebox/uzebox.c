@@ -371,8 +371,8 @@ static void ioWrite(struct Uzebox* u, uint16_t at, uint8_t v) {
 		d[at] = v;
 		timerByteMode(&t[UZEBOX_T2], d[TCCR2A], d[TCCR2B], prescaleTwo);
 		break;
-	case TCNT0: catchUp(u, UZEBOX_T0); timerCount(&t[UZEBOX_T0], v); break;
-	case TCNT2: catchUp(u, UZEBOX_T2); timerCount(&t[UZEBOX_T2], v); break;
+	case TCNT0: catchUp(u, UZEBOX_T0); timerCount(&t[UZEBOX_T0], v, u->s.cpu.cycles, NULL, NULL); break;
+	case TCNT2: catchUp(u, UZEBOX_T2); timerCount(&t[UZEBOX_T2], v, u->s.cpu.cycles, NULL, NULL); break;
 	case OCR0A: case OCR0B:
 		catchUp(u, UZEBOX_T0);
 		d[at] = v;
@@ -403,7 +403,7 @@ static void ioWrite(struct Uzebox* u, uint16_t at, uint8_t v) {
 	default:
 		if (at >= TCCR1A + 4 && at < TCCR1A + 12) {
 			catchUp(u, UZEBOX_T1);
-			timerWordWrite(&t[UZEBOX_T1], &u->s.temp, at - TCCR1A, v);
+			timerWordWrite(&t[UZEBOX_T1], &u->s.temp, at - TCCR1A, v, u->s.cpu.cycles, NULL, NULL);
 			break;
 		}
 		d[at] = v;

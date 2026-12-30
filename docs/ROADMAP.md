@@ -21,7 +21,7 @@ result, flag and cycle count (avrtest), and binutils in every opcode (tests/deco
 - Pictures and sound are the same on x86-64 and 64-bit ARM where both were run, and save states replay
   exactly in both RetroAchievements sets.
 
-- The Arduboy's timers match the data sheet in 31 checks of a program of our own (tests/avr/timers.c), and
+- The Arduboy's timers match the data sheet in 33 checks of a program of our own (tests/avr/timers.c), and
   its display's scan, scrolling, contrast and blending in 40 (tests/ssdtest.c).
 
 - The Arduboy's RGB light shows as a glow along the picture's edge, a dot in its corner, or not at all. Its PWM and
@@ -55,12 +55,14 @@ The Uzebox's window was measured over the 43 games of the RetroAchievements set:
 
 RetroAchievements: all 147 games of both sets hash to entries of its public list, the two .arduboy packages by the
 .hex and .bin files in them (app/hooks.c, on Arqulators' cheevosHash hook). The Uzebox's RAM starts at the chip's
-100h, as the libretro core before this one gives it. No achievement has been earned in a real session yet.
+100h, as the libretro core before this one gives it.
 
-Seven Uzebox games' frames aren't 262 lines of 1820 cycles, but every frame is the same length: five are
-one cycle short and two are 261 lines, 0.4% fast. The core gives the frontend as many sound samples as
-each frame really made, so their pitch holds and the frontend's rate control takes up the difference.
-The one cycle isn't explained by a manual yet.
+The Uzebox's lines are 1820 cycles in every game but five, over the 43 of the set. Four of those (two of them with frames of
+another length than 262 lines) draw lines of 1818: they were linked with -mrelax, which turned the kernel's two CALLs a
+line into RCALLs, a cycle shorter each. None of the four has a CALL that an RCALL could reach, all 39 others do, and the
+kernel's own notes say that -mrelax breaks its timing. A real console would run them so too. The fifth is under Timing
+questions. A few games also move the sync within a line, by whole steps that cancel out. The core gives the frontend as many
+sound samples as each frame really made, so a frame of another length keeps its pitch.
 
 Run-ahead, rewind and netplay were tried with the app and the core. Two frames of run-ahead leave the RAM, the save and
 the sound of all 147 games as a plain run has them, 400 frames of each with buttons pressed. In the app, rewinding
@@ -117,6 +119,10 @@ Uzebox games make 64 to 88 frames a second there and the slowest 59.9.
 
 ## Timing questions
 
+- **Writing a counter takes the place of its count, settled.** Both data sheets say a write "has priority over all counter
+  clear or count operations", and an Arduino Uno reads back 0 in the cycle after 0 is written, by a report to another
+  emulator's authors. The kernel's video mode that restarts timer 1 while it runs agrees: five games had one line of 1819
+  a frame before and have none now. One game with a video mode of its own now has one line of 1821.
 - **Calls and returns: 4 cycles, settled.** The data sheets of both chips count the cycle of a third
   return address byte (CALL 5, RET 5, RCALL and ICALL 4, an interrupt 5), which only chips with more than
   128K of flash have. The instruction set manual gives 4, 4 and 3 for a 16-bit program counter. The

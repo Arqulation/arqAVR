@@ -69,6 +69,16 @@ static void counting(void) {
 	asm volatile("in %0, %2\n nop\n nop\n nop\n nop\n nop\n in %1, %2" : "=&r"(a), "=&r"(b) : "I"(_SFR_IO_ADDR(TCNT0)));
 	result((uint8_t) (b - a) == 6);
 	stopAll();
+	// Section 13.4: a write has priority over the count of its own clock, so the next cycle reads what was written
+	TCCR0B = 1;
+	asm volatile("out %2, %3\n in %0, %2\n in %1, %2" : "=&r"(a), "=&r"(b) : "I"(_SFR_IO_ADDR(TCNT0)), "r"((uint8_t) 40));
+	result(a == 40 && b == 41);
+	stopAll();
+	TCCR1B = 1;
+	TCNT1H = 0;
+	asm volatile("sts %2, %3\n lds %0, %2\n lds %1, %2" : "=&r"(a), "=&r"(b) : "n"(_SFR_MEM_ADDR(TCNT1L)), "r"((uint8_t) 40));
+	result(a == 41 && b == 43);
+	stopAll();
 	// By 8 from a prescaler just reset: 400 cycles and the few around them are 50 or 51 counts
 	TCCR0B = 2;
 	GTCCR = 1 << PSRSYNC;
