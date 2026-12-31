@@ -584,6 +584,68 @@ static void playSilence(void) {
 	playMono(none, isUzebox() ? UZEBOX_SAMPLES : ARDUBOY_SAMPLES);
 }
 
+// ---- The second Arduboy's save, which the frontend doesn't know of: a file beside the first's
+
+static char secondPath[4096];
+static uint8_t secondKept[sizeof(struct ArduboyState) - offsetof(struct ArduboyState, eeprom)];
+static unsigned secondWait;
+
+static void secondName(const struct retro_game_info* game) {
+	const char* folder = NULL;
+	secondPath[0] = 0;
+	if (!game->path || !environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &folder) || !folder || !*folder) {
+		return;
+	}
+	// Of archive#file, the archive's name
+	const char* const hash = strrchr(game->path, '#');
+	size_t n = hash ? (size_t) (hash - game->path) : strlen(game->path), from = n;
+	while (from && game->path[from - 1] != '/' && game->path[from - 1] != '\\') {
+		from--;
+	}
+	for (size_t dot = n; dot > from + 1; dot--) {
+		if (game->path[dot - 1] == '.') {
+			n = dot - 1;
+			break;
+		}
+	}
+	if ((size_t) snprintf(secondPath, sizeof(secondPath) - 4, "%s/%.*s (Arduboy 2).srm", folder, (int) (n - from), game->path + from) >= sizeof(secondPath) - 4) {
+		secondPath[0] = 0;
+	}
+}
+
+// Its own save, or the first's when it has none yet
+static void secondBegin(void) {
+	size_t const size = arduboySaveSize(&secondArduboy);
+	size_t length = 0;
+	uint8_t* const save = secondPath[0] ? arqReadFile(secondPath, &length) : NULL;
+	bool const own = save && length == size;
+	memcpy(secondArduboy.s.eeprom, own ? save : arduboy.s.eeprom, size);
+	memcpy(secondKept, secondArduboy.s.eeprom, size);
+	free(save);
+}
+
+static void secondKeep(void) {
+	size_t const size = arduboySaveSize(&secondArduboy);
+	if (!linked || !secondSaved || !secondPath[0] || !memcmp(secondKept, secondArduboy.s.eeprom, size)) {
+		return;
+	}
+	char fresh[sizeof(secondPath)];
+	snprintf(fresh, sizeof(fresh), "%.*s.new", (int) sizeof(fresh) - 5, secondPath);
+	FILE* const f = fopen(fresh, "wb");
+	bool good = f && fwrite(secondArduboy.s.eeprom, 1, size, f) == size;
+	good = f && !fclose(f) && good;
+#ifdef _WIN32
+	if (good) {
+		remove(secondPath);
+	}
+#endif
+	if (good && !rename(fresh, secondPath)) {
+		memcpy(secondKept, secondArduboy.s.eeprom, size);
+	} else {
+		remove(fresh);
+	}
+}
+
 void retro_run(void) {
 	input_poll_cb();
 	optionsRefresh(environ_cb);
@@ -619,8 +681,12 @@ void retro_run(void) {
 	}
 	if (linked && !secondSaved) {
 		// Here and not at the load: the frontend puts the save in after it
-		memcpy(secondArduboy.s.eeprom, arduboy.s.eeprom, arduboySaveSize(&arduboy));
+		secondBegin();
 		secondSaved = true;
+	}
+	if (linked && shown && ++secondWait >= 300) {
+		secondWait = 0;
+		secondKeep();
 	}
 	bool whole = true;
 	uint8_t const buttons[2] = { arduboyHeld(0, turns), linked ? arduboyHeld(1, turns) : 0 };
@@ -645,21 +711,88 @@ void retro_run(void) {
 	}
 }
 
-// The first game in a .7z (cart.h reads a .zip itself), for the caller to free
-static uint8_t* sevenZip(const char* archive, const char* wanted, size_t* size) {
-	struct string_list* const games = wanted ? NULL : file_archive_get_file_list(archive, EXTENSIONS);
-	const char* const name = wanted ? wanted : games && games->size ? games->elems[0].data : NULL;
-	char inner[4096];
-	void* data = NULL;
-	int64_t length = 0;
-	if (name && (size_t) snprintf(inner, sizeof(inner), "%s#%s", archive, name) < sizeof(inner)) {
-		file_archive_compressed_read(inner, &data, NULL, &length);
+static void put16(uint8_t* p, unsigned v) {
+	p[0] = (uint8_t) v;
+	p[1] = (uint8_t) (v >> 8);
+}
+
+static void put32(uint8_t* p, uint32_t v) {
+	put16(p, v & 0xFFFF);
+	put16(p + 2, v >> 16);
+}
+
+// A .7z's files as a .zip that packs nothing, which cart.h reads with all that comes beside a game. For the caller to free.
+static uint8_t* sevenZip(const char* archive, size_t* size) {
+	enum { LOCAL = 30, CENTRAL = 46, END = 22, MOST = 256 << 20 };
+	struct string_list* const files = file_archive_get_file_list(archive, NULL);
+	uint8_t* zip = NULL;
+	uint8_t* directory = NULL;
+	size_t at = 0, listed = 0;
+	unsigned count = 0;
+	bool good = files != NULL;
+	for (size_t i = 0; good && i < files->size && count < 0xFFFF; i++) {
+		const char* const name = files->elems[i].data;
+		size_t const n = strlen(name);
+		char inner[4096];
+		void* data = NULL;
+		int64_t length = 0;
+		if (!n || name[n - 1] == '/' || (size_t) snprintf(inner, sizeof(inner), "%s#%s", archive, name) >= sizeof(inner) ||
+			!file_archive_compressed_read(inner, &data, NULL, &length) || !data || length <= 0) {
+			free(data);
+			continue;
+		}
+		if ((uint64_t) length > MOST - at) {
+			free(data);
+			break;
+		}
+		uint8_t* const more = realloc(zip, at + LOCAL + n + (size_t) length);
+		zip = more ? more : zip;
+		uint8_t* const longer = realloc(directory, listed + CENTRAL + n);
+		directory = longer ? longer : directory;
+		good = more && longer;
+		if (good) {
+			uint8_t* const local = zip + at;
+			uint8_t* const central = directory + listed;
+			memset(local, 0, LOCAL);
+			memset(central, 0, CENTRAL);
+			memcpy(local, "PK\3\4", 4);
+			memcpy(central, "PK\1\2", 4);
+			uint32_t const crc = (uint32_t) crc32(0, data, (uInt) length);
+			for (unsigned k = 0; k < 2; k++) {
+				uint8_t* const sums = k ? central + 16 : local + 14;
+				put32(sums, crc);
+				put32(sums + 4, (uint32_t) length);
+				put32(sums + 8, (uint32_t) length);
+				put16(sums + 12, (unsigned) n);
+				memcpy(k ? central + CENTRAL : local + LOCAL, name, n);
+			}
+			put32(central + 42, (uint32_t) at);
+			memcpy(local + LOCAL + n, data, (size_t) length);
+			at += LOCAL + n + (size_t) length;
+			listed += CENTRAL + n;
+			count++;
+		}
+		free(data);
 	}
-	if (games) {
-		string_list_free(games);
+	uint8_t* const whole = good && count ? realloc(zip, at + listed + END) : NULL;
+	if (whole) {
+		uint8_t* const end = whole + at + listed;
+		memcpy(whole + at, directory, listed);
+		memset(end, 0, END);
+		memcpy(end, "PK\5\6", 4);
+		put16(end + 8, count);
+		put16(end + 10, count);
+		put32(end + 12, (uint32_t) listed);
+		put32(end + 16, (uint32_t) at);
+	} else {
+		free(zip);
 	}
-	*size = data && length > 0 ? (size_t) length : 0;
-	return data;
+	*size = whole ? at + listed + END : 0;
+	free(directory);
+	if (files) {
+		string_list_free(files);
+	}
+	return whole;
 }
 
 // The FX data of a loose .hex: the .bin beside it with the same name
@@ -717,9 +850,10 @@ static bool loadCart(const struct retro_game_info* game, const char** why) {
 	if (hash && (size_t) (hash - game->path) < sizeof(archive)) {
 		snprintf(archive, sizeof(archive), "%.*s", (int) (hash - game->path), game->path);
 	}
-	if (arqHasExtension(archive, "zip")) {
+	bool const seven = arqHasExtension(archive, "7z");
+	if (seven || arqHasExtension(archive, "zip")) {
 		size_t size;
-		uint8_t* const data = arqReadFile(archive, &size);
+		uint8_t* const data = seven ? sevenZip(archive, &size) : arqReadFile(archive, &size);
 		bool const good = data && cartLoad(&cart, data, size, hash + 1, why);
 		free(data);
 		if (good) {
@@ -733,9 +867,7 @@ static bool loadCart(const struct retro_game_info* game, const char** why) {
 	const uint8_t* data = game->data;
 	size_t size = game->size;
 	if (game->path && arqHasExtension(game->path, "7z")) {
-		data = own = sevenZip(game->path, NULL, &size);
-	} else if (!data && arqHasExtension(archive, "7z")) {
-		data = own = sevenZip(archive, hash + 1, &size);
+		data = own = sevenZip(game->path, &size);
 	} else if (!data) {
 		data = own = arqReadFile(game->path, &size);
 	}
@@ -799,6 +931,8 @@ bool retro_load_game(const struct retro_game_info* game) {
 	loaded = true;
 	linked = isUzebox() ? LINK_OFF : linkWanted();
 	secondSaved = false;
+	secondWait = 0;
+	secondName(game);
 	turnedNow = 0;
 	turnPicture();
 	if (isUzebox()) {
@@ -826,6 +960,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 }
 
 void retro_unload_game(void) {
+	secondKeep();
 	gdbClose();
 	debugAsked = false;
 	arduboy.debug = uzebox.debug = NULL;

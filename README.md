@@ -20,7 +20,7 @@ both run. docs/ROADMAP.md says where it stands.
 - Cheats: `0123:63`, an address in RAM and what to put there (2, 4 or 8 digits, the lowest byte first in memory);
   several are joined by `+`. The addresses are those RetroAchievements uses.
 
-A Uzebox game that wants files on its SD card gets them from its `.zip`: whatever is zipped with the `.uze` (or `.hex`) is
+A Uzebox game that wants files on its SD card gets them from its `.zip` or `.7z`: whatever is packed with the `.uze` (or `.hex`) is
 on the card, under 8.3 names. A game that keeps its files inside its own `.uze` is on the card too, so leave the name its
 author gave it. Or put an image of a whole card (256 KiB to 1 GiB) beside the game, `game.img` for `game.uze`.
 Neither is ever written to: what a game writes is kept in its save, up to 128 KiB.
@@ -31,7 +31,6 @@ It comes with no games. The [releases](https://github.com/Arqulation/arqAVR/rele
 Known gaps:
 
 - The colors, the display's rate and the sound follow the data sheets and schematics; none was compared with a real console.
-- Files beside a game in a `.7z` aren't put on the Uzebox's SD card. Those in a `.zip` are.
 - RetroAchievements' Hardcore mode isn't open to arqAVR yet, so achievements are earned in softcore.
 
 To build it:

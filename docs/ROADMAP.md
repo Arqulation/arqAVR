@@ -49,7 +49,7 @@ into its .uze after the program gets a card for it alone, since it opens itself 
 author's real files in both forms, loose and packed: it reads its levels, and a room changed in its editor is still
 changed after a restart. What the specification leaves open and is chosen here: a command's
 answer comes on the second byte, since one driver never looks at the first; a block follows after 4 bytes and a write
-takes 64, where real cards take longer; CMD0 also turns the CRCs off. A 7z's other files aren't put on a card yet.
+takes 64, where real cards take longer; CMD0 also turns the CRCs off. A 7z is read as a zip is.
 
 A second plays from its author's own zip, which has the program as a .hex: one with 28 interrupt vectors
 or more than 32 KiB is the Uzebox's. All 104 Arduboy games have 43, and all the Uzebox's but one 28, by their data sheets.
@@ -80,7 +80,8 @@ still version 1, and a linked pair's hold both machines and the bus.
 Two Arduboys can be linked by I2C (src/arduboy/twi.c), run turn by turn in steps shorter than a byte takes. The status codes both
 sides see match the data sheet's tables in a program of our own (tests/avr/link.c). The one game of the RetroAchievements set
 that uses the link connects, agrees on who starts, and gives one side the turn. Bytes go whole, and two that start at once aren't
-arbitrated bit by bit. The second's saves aren't kept.
+arbitrated bit by bit. The second's save is a file of its own in the frontend's save folder, "GAME (Arduboy 2).srm", and
+starts as a copy of the first's.
 
 The SSD1309 and SH1106 screens follow their data sheets, in 10 checks (tests/ssdtest.c). No game here is built for either, so
 neither has been seen with one. The SSD1309's oscillator is given for one setting only, and its other steps are taken to be the SSD1306's.
