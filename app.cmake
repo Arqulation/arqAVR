@@ -23,5 +23,5 @@ set(APP_SYSTEM_uzebox "Uzebox" "belogic uzebox")
 # Start, Up, Down, Left, Right, A, X, L, R, L2, R2, L3, R3.
 set(APP_KEYS Z A BACKSPACE RETURN UP DOWN LEFT RIGHT X S Q W NONE NONE NONE NONE)
 set(APP_BUTTON_NAMES "B (Arduboy A)" Y Select Start Up Down Left Right "A (Arduboy B)" X L R - - - -)
-set(APP_BUTTON_ORDER 4 5 6 7 0 8 1 9 10 11 2 3)
+set(APP_BUTTON_ORDER 4 5 6 7 0 8 1 9 10 11 2 3 12 13 14 15)
 set(APP_HELP_SWAP "Off: the buttons as the console has them. On: A and B swap, and X and Y.")
