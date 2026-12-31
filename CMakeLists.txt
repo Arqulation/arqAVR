@@ -4,7 +4,7 @@ project(arqAVR C)
 # The emulator's name, for people and for files
 set(ARQ_NAME arqAVR)
 set(ARQ_ID arq_avr)
-set(ARQ_VERSION 0.1)
+set(ARQ_VERSION 1.0)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)
