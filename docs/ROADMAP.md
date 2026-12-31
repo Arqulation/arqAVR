@@ -57,8 +57,7 @@ or more than 32 KiB is the Uzebox's. All 104 Arduboy games have 43, and all the 
 The SNES mouse follows the fullsnes document's wire format and the kernel's own use of it (src/uzebox/snesmouse.c), in 8 checks and
 397 frames of movement by a program of our own (tests/avr/mouse.c). The kernel's two demos that use it, built from its source,
 find it, move by it and take its clicks. Its two faster sensitivities speed the ball up by curves nobody published, so here
-all three count the same. It is moved by the frontend's mouse, the left stick or the D-pad; the app's netplay
-carries the last two only.
+all three count the same. It is moved by the frontend's mouse, the left stick or the D-pad, in the app's netplay too.
 
 A pad's line stays low once its 16 bits are sent, as the kernel and fullsnes both say, which tells a program that one is there.
 Until after 0.1 it went high, so programs that ask were told no pad was plugged in.
@@ -117,8 +116,14 @@ after a load, at each of 250 frames.
 Over a relay that delays the connection, an Arduboy and a Uzebox game agreed at all of 920 checks between them: direct, 20 to 30 ms
 each way, 60 to 80 ms, 80 to 120 ms with one message in 50 held 250 ms more, and one cut after 15 seconds. All ran at full
 speed but the worst, which waited for the other player often enough to lose about 15% of its frames. After the cut both
-players' games ran on, each told that the other had left. Not tried: a connection that goes silent without closing, and two
-machines.
+players' games ran on, each told that the other had left.
+
+The app's netplay carries the keyboard and the mouse, and the host's port devices with them. Typing and mouse moves at random
+gave the same states on both sides at every check: two copies on one computer, an x86-64 computer with an ARM handheld over
+Wi-Fi, and the app joining RetroArch. A network that goes silent without closing is noticed after about 15 seconds.
+
+The keyboard's state once broke the rule above: loading it made a resting counter 1, and netplay found every Uzebox game out of
+step. tests/coretest.c now looks at the bytes of a state after it is loaded, and again 120 frames on.
 
 Each night that main has changed, GitHub builds the cores, AppImages and APK (.github/workflows/nightly.yml).
 
