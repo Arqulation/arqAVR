@@ -499,11 +499,26 @@ int main(int argc, char** argv) {
 			fclose(f);
 		}
 	}
+	// Netplay compares the states of consoles that loaded one with those that didn't: loading may not change a byte, nor
+	// may anything run after it
+	uint8_t* const ends[2] = { calloc(1, stateSize), calloc(1, stateSize) };
+	size_t apart = 0, apartAt = 0;
 	uint32_t hashes[2][2];
 	for (int pass = 0; pass < 2; pass++) {
 		if (pass && !p_retro_unserialize(state, stateSize)) {
 			printf("UNSERIALIZE FAILED\n");
 			return 1;
+		}
+		if (pass && p_retro_serialize(ends[1], stateSize)) {
+			for (size_t i = stateSize; i--;) {
+				if (ends[1][i] != ((const uint8_t*) state)[i]) {
+					apart++;
+					apartAt = i;
+				}
+			}
+			if (apart) {
+				printf("the state loaded and saved again differs in %zu bytes from %zxh\n", apart, apartAt);
+			}
 		}
 		videoHash = audioHash = 0;
 		static uint32_t frameHashes[120];
@@ -521,11 +536,21 @@ int main(int argc, char** argv) {
 		}
 		hashes[pass][0] = videoHash;
 		hashes[pass][1] = audioHash;
+		p_retro_serialize(ends[pass], stateSize);
+	}
+	size_t apartEnd = 0;
+	for (size_t i = 0; i < stateSize; i++) {
+		if (ends[0][i] != ends[1][i] && !apartEnd++) {
+			apartAt = i;
+		}
 	}
 	bool same = hashes[0][0] == hashes[1][0] && hashes[0][1] == hashes[1][1];
-	printf("%s %ux%u aspect %.4f %.4f fps %.0f Hz, state %zu bytes, %zu audio frames, replay %s\n", same ? "OK" : "FAIL",
+	printf("%s %ux%u aspect %.4f %.4f fps %.0f Hz, state %zu bytes, %zu audio frames, replay %s, states %s\n", same && !apart && !apartEnd ? "OK" : "FAIL",
 		frameWidth, frameHeight, av.geometry.aspect_ratio, av.timing.fps, av.timing.sample_rate, stateSize, audioFrames,
-		same ? "same" : hashes[0][0] != hashes[1][0] ? "DIFFERS (picture)" : "DIFFERS (sound)");
+		same ? "same" : hashes[0][0] != hashes[1][0] ? "DIFFERS (picture)" : "DIFFERS (sound)", apart ? "DIFFER once loaded" : apartEnd ? "DIFFER at the end" : "same");
+	if (apartEnd) {
+		printf("%zu bytes differ from %zxh\n", apartEnd, apartAt);
+	}
 	// CORETEST_RAM=n: the first n bytes of the console's RAM
 	if (getenv("CORETEST_RAM")) {
 		const uint8_t* ram = p_retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);

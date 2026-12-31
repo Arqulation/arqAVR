@@ -132,5 +132,6 @@ void uzeKeyboardLoaded(struct UzeKeyboard* k) {
 	k->state = k->state > 2 ? 0 : k->state;
 	k->bits &= 7;
 	k->repeats = k->repeats > COUNT ? 0 : k->repeats;
-	k->wait += !k->wait;
+	// Only what would go wrong: a state loaded and saved again has to be the same, or netplay finds it out of step
+	k->wait += k->repeats && !k->wait;
 }

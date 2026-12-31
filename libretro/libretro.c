@@ -112,7 +112,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"100" },
 	{ "arq_avr_arduboy_link", "Linked Arduboys", NULL,
 		"Runs a second Arduboy with the same game, joined to the first by a link cable, for games two play that way. "
-		"Player 2's controller works it. Its own saves aren't kept: it starts with a copy of the first's. Slower. "
+		"Player 2's controller works it. It starts with a copy of the first's save and then keeps its own. Slower. "
 		"Applies on Restart.",
 		NULL, "link",
 		{ { "disabled", "Off" }, { "beside", "Screens Side by Side" }, { "below", "Screens One Above the Other" }, { NULL, NULL } },
@@ -386,9 +386,10 @@ static void RETRO_CALLCONV keyPressed(bool down, unsigned key, uint32_t characte
 }
 
 static void readKeyboard(void) {
+	// The second port's, where RetroArch's netplay carries them, or the first's, where other frontends give them
 	uint8_t held[16] = { 0 };
 	for (unsigned i = 0; uzeKeyboardKeys[i]; i++) {
-		held[i >> 3] |= (uint8_t) ((input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, uzeKeyboardKeys[i]) != 0) << (i & 7));
+		held[i >> 3] |= (uint8_t) (((input_state_cb(1, RETRO_DEVICE_KEYBOARD, 0, uzeKeyboardKeys[i]) | input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, uzeKeyboardKeys[i])) != 0) << (i & 7));
 	}
 	uzeKeyboardFrame(&uzebox.keyboard, held);
 }
