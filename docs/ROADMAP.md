@@ -79,8 +79,8 @@ still version 1, and a linked pair's hold both machines and the bus.
 
 Two Arduboys can be linked by I2C (src/arduboy/twi.c), run turn by turn in steps shorter than a byte takes. The status codes both
 sides see match the data sheet's tables in a program of our own (tests/avr/link.c). The one game of the RetroAchievements set
-that uses the link connects, agrees on who starts, and gives one side the turn. Bytes go whole, and two that start at once aren't
-arbitrated bit by bit. The second's save is a file of its own in the frontend's save folder, "GAME (Arduboy 2).srm", and
+that uses the link connects, agrees on who starts, and gives one side the turn. Bytes go whole. Two that start
+at once are arbitrated, in 6 contests by the same program; what counts as at once, half a bit, is a choice, as the data sheet gives no time. The second's save is a file of its own in the frontend's save folder, "GAME (Arduboy 2).srm", and
 starts as a copy of the first's.
 
 The SSD1309 and SH1106 screens follow their data sheets, in 10 checks (tests/ssdtest.c). No game here is built for either, so

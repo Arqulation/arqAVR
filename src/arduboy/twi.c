@@ -28,6 +28,13 @@ static void freeBus(struct TwiSide me, struct TwiSide other, uint64_t now) {
 		return;
 	}
 	me.twi->holds = 0;
+	if (other.twi->holds) {
+		// They were arbitrating, and it goes on alone. It may have been waiting for this one's byte
+		if (other.twi->doing && other.twi->done == NEVER) {
+			other.twi->done = now + bitTime(other.r);
+		}
+		return;
+	}
 	if (other.twi->role == TWI_SLAVE_RECEIVES) {
 		status(other, 0xA0, true);
 	}
@@ -41,11 +48,21 @@ static void freeBus(struct TwiSide me, struct TwiSide other, uint64_t now) {
 
 static void start(struct TwiSide me, struct TwiSide other, uint64_t now) {
 	struct Twi* const t = me.twi;
+	struct Twi* const o = other.twi;
 	t->doing = TWI_START;
-	// Taken when nobody has it: held from the start's beginning
-	if (other.twi->holds) {
-		t->done = NEVER;
-		return;
+	// Taken when nobody has it: held from the start's beginning. Another start is seen after about half a bit (a choice: the
+	// data sheet gives no time), and two nearer than that both take it. Turn by turn, an earlier one may come up later
+	if (o->holds && !t->holds) {
+		uint64_t const window = bitTime(me.r) / 2, began = o->done - bitTime(other.r);
+		bool const starting = o->doing == TWI_START && o->done != NEVER && o->role == TWI_NONE;
+		if (!starting || now >= began + window) {
+			t->done = NEVER;
+			return;
+		}
+		if (now + window <= began) {
+			o->holds = 0;
+			o->done = NEVER;
+		}
 	}
 	t->done = now + bitTime(me.r);
 	if (!t->holds) {
@@ -97,6 +114,10 @@ void twiControl(struct TwiSide me, struct TwiSide other, uint8_t v, uint64_t now
 	status(me, 0xF8, false);
 }
 
+// Ends the byte that both sent as masters. Each reads the line as it sends, and the first to send a 1 against a 0 has lost: a
+// zero wins, so the lower byte does. One that has lost while sending an address may be the one that is called.
+static void contend(struct TwiSide a, struct TwiSide b);
+
 static bool listens(struct TwiSide s, uint8_t called) {
 	bool const mine = !((s.r[TWI_TWAR] ^ called) & 0xFE & ~s.r[TWI_TWAMR]), all = !called && s.r[TWI_TWAR] & 1;
 	return s.r[TWI_TWCR] & EN && s.r[TWI_TWCR] & EA && s.twi->role == TWI_NONE && (mine || all);
@@ -108,9 +129,39 @@ void twiFinish(struct TwiSide me, struct TwiSide other) {
 	bool const answering = o->role == TWI_SLAVE_RECEIVES || o->role == TWI_SLAVE_SENDS;
 	// A slave holds the clock low until its program has seen to the byte before; so does one whose last call isn't seen to.
 	// Nothing goes over the bus meanwhile, a stop neither
-	if (other.r[TWI_TWCR] & INT && other.r[TWI_TWCR] & EN && (answering || t->doing == TWI_ADDRESS)) {
+	if (other.r[TWI_TWCR] & INT && other.r[TWI_TWCR] & EN && (answering || t->doing == TWI_ADDRESS || (other.r[TWI_TWSR] & 0xF8) == 0x38)) {
 		t->done += 16;
 		return;
+	}
+	bool const again = t->doing == TWI_START && t->role != TWI_NONE;
+	if (t->holds && o->holds && (t->doing != TWI_START || again)) {
+		// The clock is low until both programs have said what they do next
+		if (other.r[TWI_TWCR] & INT || (o->doing == TWI_START && o->role == TWI_NONE)) {
+			t->done += 16;
+			return;
+		}
+		if (t->doing >= TWI_ADDRESS && t->doing <= TWI_RECEIVE && o->doing == t->doing) {
+			// Together they go at the slower one's pace
+			if (o->done != NEVER) {
+				t->done = NEVER;
+				return;
+			}
+			contend(me, other);
+			return;
+		}
+		if (o->doing != t->doing) {
+			// A stop or a repeated start against a byte: the data sheet leaves it to programs that this never happens.
+			// The one with the byte loses
+			struct TwiSide const loser = t->doing == TWI_STOP || t->doing == TWI_START ? other : me;
+			loser.twi->doing = TWI_NOTHING;
+			loser.twi->done = NEVER;
+			loser.twi->role = TWI_NONE;
+			loser.twi->holds = 0;
+			status(loser, 0x38, true);
+			if (loser.twi == t) {
+				return;
+			}
+		}
 	}
 	uint8_t const doing = t->doing;
 	uint64_t const now = t->done;
@@ -128,11 +179,10 @@ void twiFinish(struct TwiSide me, struct TwiSide other) {
 		}
 		break;
 	case TWI_START: {
-		bool const again = t->role != TWI_NONE;
 		if (o->role == TWI_SLAVE_RECEIVES) {
 			status(other, 0xA0, true);
 		}
-		o->role = TWI_NONE;
+		o->role = o->holds ? o->role : TWI_NONE;
 		t->role = TWI_NONE;
 		status(me, again ? 0x10 : 0x08, true);
 		break;
@@ -143,6 +193,7 @@ void twiFinish(struct TwiSide me, struct TwiSide other) {
 		t->role = reads ? TWI_MASTER_RECEIVES : TWI_MASTER_SENDS;
 		if (heard) {
 			o->general = !called;
+			other.r[TWI_TWDR] = called;
 			o->role = reads ? TWI_SLAVE_SENDS : TWI_SLAVE_RECEIVES;
 			status(other, reads ? 0xA8 : called ? 0x60 : 0x70, true);
 		}
@@ -173,6 +224,45 @@ void twiFinish(struct TwiSide me, struct TwiSide other) {
 	default:
 		break;
 	}
+}
+
+static void contend(struct TwiSide a, struct TwiSide b) {
+	uint8_t const doing = a.twi->doing;
+	// While receiving, each sends only the bit that answers: 0 for more
+	unsigned const x = doing == TWI_RECEIVE ? !(a.r[TWI_TWCR] & EA) : a.r[TWI_TWDR];
+	unsigned const y = doing == TWI_RECEIVE ? !(b.r[TWI_TWCR] & EA) : b.r[TWI_TWDR];
+	struct TwiSide const winner = x <= y ? a : b, loser = x <= y ? b : a;
+	uint8_t const byte = winner.r[TWI_TWDR];
+	a.twi->doing = b.twi->doing = TWI_NOTHING;
+	a.twi->done = b.twi->done = NEVER;
+	if (x == y) {
+		// Nobody else is there to answer, and both go on
+		uint8_t const code = doing == TWI_SEND ? 0x30 : doing == TWI_RECEIVE ? (x ? 0x58 : 0x50) : byte & 1 ? 0x48 : 0x20;
+		if (doing == TWI_ADDRESS) {
+			a.twi->role = b.twi->role = byte & 1 ? TWI_MASTER_RECEIVES : TWI_MASTER_SENDS;
+		} else if (doing == TWI_RECEIVE) {
+			a.r[TWI_TWDR] = b.r[TWI_TWDR] = 0xFF;
+		}
+		status(a, code, true);
+		status(b, code, true);
+		return;
+	}
+	loser.twi->holds = 0;
+	loser.twi->role = TWI_NONE;
+	bool heard = false;
+	if (doing == TWI_ADDRESS) {
+		heard = listens(loser, byte);
+		winner.twi->role = byte & 1 ? TWI_MASTER_RECEIVES : TWI_MASTER_SENDS;
+	} else if (doing == TWI_RECEIVE) {
+		winner.r[TWI_TWDR] = 0xFF;
+	}
+	loser.r[TWI_TWDR] = doing == TWI_RECEIVE ? 0xFF : byte;
+	if (heard) {
+		loser.twi->general = !byte;
+		loser.twi->role = byte & 1 ? TWI_SLAVE_SENDS : TWI_SLAVE_RECEIVES;
+	}
+	status(loser, !heard ? 0x38 : byte & 1 ? 0xB0 : byte ? 0x68 : 0x78, true);
+	status(winner, doing == TWI_SEND ? 0x30 : doing == TWI_RECEIVE ? 0x50 : byte & 1 ? (heard ? 0x40 : 0x48) : heard ? 0x18 : 0x20, true);
 }
 
 void twiLoaded(struct Twi* t, uint64_t now) {

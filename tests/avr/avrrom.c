@@ -105,6 +105,34 @@ static int linkSteps(const uint8_t* flash) {
 			bad += !good;
 		}
 	}
+	static const uint8_t contested[2][32] = {
+		{ 23, 0x08, 0x20, 0xEE, 0x08, 0x18, 0x28, 0xEE, 0x08, 0x20, 0x30, 0xEE, 0x08, 0x18, 0x28, 0xEE, 0x08, 0xB0, 0xC0, 0xEE, 0x08, 0x20, 0xEE },
+		{ 29, 0x08, 0x38, 0x08, 0x20, 0xEE, 0x08, 0x68, 0x80, 0xA0, 0xEE, 0x08, 0x20, 0x38, 0x08, 0x20, 0xEE, 0x08, 0x78, 0x90, 0xA0, 0xEE,
+			0x08, 0x40, 0x58, 0xEE, 0x08, 0x20, 0xEE },
+	};
+	static const uint8_t passed[3] = { 0x77, 0x55, 0x5A };
+	for (unsigned first = 0; first < 2; first++) {
+		arduboyInit(&a[0], flash);
+		arduboyInit(&a[1], flash);
+		arduboyLink(&a[0], &a[1]);
+		for (unsigned i = 0; i < 6; i++) {
+			arduboyRunLinked(&a[0], &a[1], ARDUBOY_B | (first ? 0 : ARDUBOY_A), ARDUBOY_B | (first ? ARDUBOY_A : 0));
+		}
+		for (unsigned i = 0; i < 2; i++) {
+			const uint8_t* const d = a[i ^ first].s.data;
+			unsigned count = 0;
+			while (contested[i][1 + count]) {
+				count++;
+			}
+			bool const good = d[0x1FE] == count && !memcmp(d + 0x200, contested[i] + 1, count) && d[0x1FF] == (i ? 3 : 0) && (!i || !memcmp(d + 0x300, passed, 3));
+			printf("both at once: %s %s:", i ? "the second" : "the first", good ? "right" : "WRONG");
+			for (unsigned k = 0; k < d[0x1FE] && k < 60; k++) {
+				printf(" %02X", d[0x200 + k]);
+			}
+			printf(", %u bytes %02X %02X %02X\n", d[0x1FF], d[0x300], d[0x301], d[0x302]);
+			bad += !good;
+		}
+	}
 	return bad != 0;
 }
 

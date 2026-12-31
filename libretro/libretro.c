@@ -432,10 +432,10 @@ static void moveMouse(unsigned port) {
 #undef OWN
 }
 
-static void drawOne(const struct Arduboy* a, uint8_t* score, uint32_t* out, unsigned pitch) {
+static void drawOne(const struct Arduboy* a, uint32_t* out, unsigned pitch) {
 	static const struct OptionChoice blends[] = { { "disabled", 0 }, { "2", 2 }, { "3", 3 }, { "4", 4 }, { "6", 6 }, { "8", 8 } };
 	int const chosen = optionChoice(environ_cb, "arq_avr_arduboy_blend", blends, sizeof(blends) / sizeof(*blends), -1);
-	unsigned const blend = chosen < 0 ? ssdAutoBlend(&a->s.display, score) : (unsigned) chosen;
+	unsigned const blend = chosen >= 0 ? (unsigned) chosen : a->s.flicker & 0x80 ? 4 : 0;
 	static uint8_t picture[ARDUBOY_HEIGHT][ARDUBOY_WIDTH];
 	ssdPicture(&a->s.display, blend, picture);
 	static const struct OptionChoice colors[] = {
@@ -451,11 +451,10 @@ static void drawOne(const struct Arduboy* a, uint8_t* score, uint32_t* out, unsi
 }
 
 static void drawArduboy(void) {
-	static uint8_t scores[2];
 	unsigned const width = arduboysWide(), height = arduboysHigh();
-	drawOne(&arduboy, &scores[0], video, width);
+	drawOne(&arduboy, video, width);
 	if (linked) {
-		drawOne(&secondArduboy, &scores[1], video + (linked == LINK_BESIDE ? ARDUBOY_WIDTH : ARDUBOY_HEIGHT * width), width);
+		drawOne(&secondArduboy, video + (linked == LINK_BESIDE ? ARDUBOY_WIDTH : ARDUBOY_HEIGHT * width), width);
 	}
 	mirrorPicture(width, height);
 	video_cb(video, width, height, width * sizeof(*video));

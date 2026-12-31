@@ -12,6 +12,7 @@
 #define F_CPU 16000000UL
 #include <avr/interrupt.h>
 #include <avr/io.h>
+#include <stdbool.h>
 #include <util/delay.h>
 
 #define COUNT (*(volatile uint8_t*) 0x1FE)
@@ -49,11 +50,70 @@ ISR(TWI_vect) {
 	TWCR = _BV(TWINT) | _BV(TWEN) | _BV(TWEA) | _BV(TWIE);
 }
 
+// With B held on both, they start at once, as masters of the same bus. What each sends first, and then:
+static const struct Contest {
+	uint8_t address[2], data[2];
+	bool sends, late;  // late: the second starts in the middle of the first's
+} contests[] = {
+	{ { 0x60, 0x62 }, { 0, 0 }, false, false },        // the higher address loses, and waits for the bus
+	{ { 0x24, 0x62 }, { 0x77, 0 }, true, false },      // the loser is the one that is called
+	{ { 0x60, 0x60 }, { 0x10, 0x11 }, true, false },   // the same address: the data settles it
+	{ { 0x00, 0x62 }, { 0x55, 0 }, true, false },      // the loser is called with all
+	{ { 0x62, 0x23 }, { 0x5A, 0 }, false, false },     // and by a read
+	{ { 0x62, 0x60 }, { 0, 0 }, false, true },         // no contest: the lower address came too late
+};
+
+static void contend(uint8_t me) {
+	TWAR = (me ? 0x12 : 0x11) << 1 | 1;
+	TWBR = 72;  // slow, so that a few cycles between the two are still at once
+	TCCR1B = _BV(CS11);
+	for (uint8_t i = 0; i < sizeof(contests) / sizeof(*contests); i++) {
+		struct Contest const c = contests[i];
+		uint16_t const at = (i + 1) * 2000 + (c.late && me ? 20 : 0);
+		while (TCNT1 < at) {
+		}
+		wait(_BV(TWSTA));
+		TWDR = c.address[me];
+		uint8_t code = wait(_BV(TWEA));
+		if ((code == 0x18 || code == 0x20) && c.sends) {
+			TWDR = c.data[me];
+			code = wait(_BV(TWEA));
+		}
+		if (code == 0x38) {
+			wait(_BV(TWSTA));
+			send(c.address[me]);
+			stop();
+		} else if (code == 0x68 || code == 0x78) {
+			while ((code = wait(_BV(TWEA))) != 0xA0) {
+				BYTES[GOT++] = TWDR;
+			}
+			TWCR = _BV(TWINT) | _BV(TWEN);
+		} else if (code == 0xB0) {
+			TWDR = c.data[me];
+			wait(0);
+			TWCR = _BV(TWINT) | _BV(TWEN);
+		} else {
+			if (code == 0x40) {
+				wait(0);
+				BYTES[GOT++] = TWDR;
+			}
+			stop();
+		}
+		STATUS[COUNT++] = 0xEE;
+	}
+	for (;;) {
+	}
+}
+
 int main(void) {
 	COUNT = GOT = 0;
 	PORTE |= _BV(6);
+	PORTB |= _BV(4);
 	TWBR = 12;
 	_delay_ms(5);
+	if (!(PINB & _BV(4))) {
+		contend(PINE >> 6 & 1);
+	}
 	if (PINE & _BV(6)) {
 		TWAR = 0x2A << 1 | 1;
 		TWCR = _BV(TWEN) | _BV(TWEA) | _BV(TWIE);

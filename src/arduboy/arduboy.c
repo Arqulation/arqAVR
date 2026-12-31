@@ -319,6 +319,13 @@ static struct TwiSide twiSide(struct Arduboy* a) {
 	return (struct TwiSide) { &a->twi, a->s.data + TWBR };
 }
 
+// One that starts on the bus lets the other come up to the same time, since that may have started before it
+static void yield(struct Arduboy* a) {
+	if (a->twi.doing == TWI_START && a->twi.done != NEVER && !a->twi.role) {
+		a->stopAt = a->s.cpu.cycles;
+	}
+}
+
 // ---- The light: red on PB6 (OC1B), green on PB7 (OC0A), blue on PB5 (OC1A), each lit while its pin is low
 
 // How much of the time a compare output is high, of 255; -1 when the port has the pin. From the data sheet's
@@ -560,6 +567,7 @@ static void ioWrite(struct Arduboy* a, uint16_t at, uint8_t v) {
 	case TWCR:
 		if (a->other) {
 			twiControl(twiSide(a), twiSide(a->other), v, a->s.cpu.cycles);
+			yield(a);
 			schedule(a->other);
 			break;
 		}
@@ -763,9 +771,13 @@ static void runTo(struct Arduboy* a, uint64_t end) {
 		}
 		if (a->other && a->twi.done <= s->cpu.cycles) {
 			twiFinish(twiSide(a), twiSide(a->other));
+			yield(a);
 			schedule(a->other);
 		}
 		schedule(a);
+		if (a->stopAt <= s->cpu.cycles) {
+			break;
+		}
 	}
 }
 
@@ -787,6 +799,10 @@ static void frameEnd(struct Arduboy* a) {
 		a->light[i] = (uint8_t) (a->lightSum[i] / (s->cpu.cycles - a->began));
 	}
 	ssdRun(&s->display, a->screen, end, ARDUBOY_CLOCK);
+	// In every frame, seen or not, so that a state holds the same however it was reached
+	uint8_t score = s->flicker & ~FLICKER_KNOWN;
+	ssdAutoBlend(&s->display, &score);
+	s->flicker = score | FLICKER_KNOWN;
 	s->frameStart = end;
 	// As a load leaves it, so a state is the same bytes whether or not one was loaded: netplay compares them
 	schedule(a);
@@ -820,6 +836,8 @@ void arduboyRunLinked(struct Arduboy* a, struct Arduboy* b, uint8_t buttons, uin
 		a->stopAt = b->stopAt = at;
 		schedule(a);
 		runTo(a, at);
+		at = a->s.cpu.cycles < at ? a->s.cpu.cycles : at;
+		b->stopAt = at;
 		schedule(b);
 		runTo(b, at);
 	}
@@ -835,6 +853,10 @@ void arduboyLoaded(struct Arduboy* a) {
 	twiLoaded(&a->twi, now);
 	a->midFrame = false;
 	ssdLoaded(&s->display, a->screen, now);
+	if (!(s->flicker & FLICKER_KNOWN) || (s->flicker & 0x3F) > 60) {
+		// As after some frames of what it shows now
+		s->flicker = FLICKER_KNOWN | (ssdFlicker(&s->display) >= 150 ? 0x80 | 60 : 0);
+	}
 	// The frame starts within an instruction of the clock
 	if (s->frameStart > now || now - s->frameStart > 64) {
 		s->frameStart = now;

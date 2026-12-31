@@ -42,6 +42,7 @@ enum ArduboyButton {
 enum { ARDUBOY_T0, ARDUBOY_T1, ARDUBOY_T3, ARDUBOY_T4, ARDUBOY_TIMERS };
 
 // All that changes as it runs, saved as it stands
+#define FLICKER_KNOWN 0x40
 struct ArduboyState {
 	struct Avr cpu;
 	uint8_t data[ARDUBOY_DATA];
@@ -60,6 +61,7 @@ struct ArduboyState {
 	uint8_t spiIn;  // the byte coming in: SPDR has the one before until it is whole
 	bool adcFirst;
 	bool kit;  // wired as the development kit (see spiSend)
+	uint8_t flicker;  // ssdAutoBlend's score, and FLICKER_KNOWN, which states from before it don't have
 	struct W25q fx;
 	// What is saved with the game: the EEPROM and, right after it, what the FX's flash has changed
 	_Alignas(8) uint8_t eeprom[ARDUBOY_EEPROM];

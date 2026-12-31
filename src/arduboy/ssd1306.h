@@ -48,7 +48,7 @@ void ssdPicture(const struct Ssd1306* d, unsigned blend, uint8_t out[64][128]);
 // The dots that changed at least three times in the last seven scans: many while a game flickers for greys
 unsigned ssdFlicker(const struct Ssd1306* d);
 // Once a picture: the blend a game needs, 4 while it flickers and else 0. score is kept between calls, 0 at
-// first.
+// first: bit 7 while it blends, and 0 to 60.
 unsigned ssdAutoBlend(const struct Ssd1306* d, uint8_t* score);
 // A loaded state's fields brought into the range the chip can hold
 void ssdLoaded(struct Ssd1306* d, enum ScreenChip chip, uint64_t now);
