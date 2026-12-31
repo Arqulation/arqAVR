@@ -168,7 +168,10 @@ Uzebox games make 64 to 88 frames a second there and the slowest 59.9.
 - **Writing a counter takes the place of its count, settled.** Both data sheets say a write "has priority over all counter
   clear or count operations", and an Arduino Uno reads back 0 in the cycle after 0 is written, by a report to another
   emulator's authors. The kernel's video mode that restarts timer 1 while it runs agrees: five games had one line of 1819
-  a frame before and have none now. One game with a video mode of its own now has one line of 1821.
+  a frame before and have none now. One game with a video mode of its own now has one line of 1821,
+  and a real console would too: its path from one sync to the next, added up from the manual, is 2 + 241 cycles to a write of 346 and
+  1578 more to the count of 104 that the kernel's notes have at the sync. The kernel's own modes write 101 three cycles before that 104,
+  which fits only if a written count is there as the write ends. 347 would have made it 1820.
 - **Calls and returns: 4 cycles, settled.** The data sheets of both chips count the cycle of a third
   return address byte (CALL 5, RET 5, RCALL and ICALL 4, an interrupt 5), which only chips with more than
   128K of flash have. The instruction set manual gives 4, 4 and 3 for a 16-bit program counter. The
