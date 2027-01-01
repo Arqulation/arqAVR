@@ -9,6 +9,9 @@ both run. docs/ROADMAP.md says where it stands.
   B and A as its buttons
 - The Uzebox's keyboard: choose Uzebox Keyboard as port 2's device and type on your own. In RetroArch, turn on Game Focus so
   that its shortcuts leave the keys alone
+- The Uzebox's Wi-Fi adapter, for programs that go online: turn on Uzebox Wi-Fi Adapter in the options. It is off unless you do,
+  since the program can then connect to any address; you're told of each. It uses this device's own connection, so give a program
+  that asks for a network's name and password anything you like. Not in netplay, and not on Windows
 - Two Arduboys linked by their cable, for two players: Linked Arduboys in the options, with the screens side by side or one above
   the other. A package with a build for the Arduboy Mini gives that one, since the FX's flash is in the link's way
 - Home-made Arduboys with an SSD1309 or SH1106 screen, for programs built for them

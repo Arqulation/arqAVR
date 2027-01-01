@@ -235,3 +235,19 @@ the AD725's data sheet, whose sites refuse the download.
 
 Each point above from general knowledge is checked against a document before it is relied on. Other
 emulators show where to look and are never copied.
+
+## The Uzebox's Wi-Fi adapter
+
+An ESP8266 on USART0 with its reset at PD3 (src/uzebox/esp8266.c), by Espressif's ESP8266 Non-OS AT Instruction Set 3.0.4 and its
+AT Command Examples; the serial port is the ATmega644 data sheet's section 17 (usart.c), and runs for every game. It starts at 115200,
+the manual's default. Out of scope, and refused with ERROR: UDP, SSL, being a server or an access point.
+
+- The manual gives no times, so these are chosen: ready 0.3 s after a reset, its network's address 3.5 s after, an answer after 1 ms.
+  The boot ROM's own message, at 74880 baud, is left out.
+- A state has each connection's place in its two streams, and net.c keeps the last 64K of both. So rewinding and run-ahead go through
+  the same bytes again and nothing is sent twice. A state from another session finds its connections closed.
+- It is out in netplay, where each device runs the console and the network would answer each differently.
+- One published game has code for it, for a score server. It asks for a bare `AT+CWJAP` to answer OK, and gives a link number with
+  CIPMUX=0; by the manual both are errors, so it never connects. Its server didn't answer on 2026-12-31 either.
+- Tested by tests/wifitest.c, and by the console makers' own telnet, setup and computer programs, built from their sources, against a
+  server on the same machine.
