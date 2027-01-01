@@ -14,6 +14,8 @@
 #include "uzebox/sdcard.h"
 #include "uzebox/snesmouse.h"
 #include "uzebox/keyboard.h"
+#include "uzebox/esp8266.h"
+#include "uzebox/usart.h"
 #include "uzebox/spiram.h"
 
 #include <stdbool.h>
@@ -73,6 +75,9 @@ struct Uzebox {
 	// Also part of a saved state, after all of s: the mice came later than the first states
 	struct SnesMouse mice[2];
 	struct UzeKeyboard keyboard;
+	struct Usart serial;
+	struct Esp8266 wifi;
+	const struct EspNet* net;  // the Wi-Fi adapter's network, or NULL without one; not saved
 	bool moused[2];    // whether the port has a mouse in place of a pad; not saved
 	bool keyed;        // whether port 2 has the keyboard; nor that
 	uint8_t picture[UZEBOX_HEIGHT][UZEBOX_WIDTH];  // as the port has it: blue 2 bits, green 3, red 3
@@ -99,6 +104,8 @@ void uzeboxReset(struct Uzebox* u);
 void uzeboxRun(struct Uzebox* u, const uint16_t pads[2]);
 // Puts the keyboard in port 2 in place of a pad or mouse, or takes it out
 void uzeboxPlugKeyboard(struct Uzebox* u, bool keyboard);
+// Puts the Wi-Fi adapter in, with that network, or with NULL takes it out
+void uzeboxPlugWifi(struct Uzebox* u, const struct EspNet* net);
 // Puts a mouse or a pad in a port
 void uzeboxPlugMouse(struct Uzebox* u, unsigned port, bool mouse);
 // After a state is put back: every field brought into the range the machine can hold

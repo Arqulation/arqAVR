@@ -7,6 +7,7 @@
 #include "stickdpad.h"
 #include "cart/cart.h"
 #include "arduboy/arduboy.h"
+#include "uzebox/net.h"
 #include "uzebox/uzebox.h"
 #include "avr/gdb.h"
 
@@ -117,6 +118,13 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "link",
 		{ { "disabled", "Off" }, { "beside", "Screens Side by Side" }, { "below", "Screens One Above the Other" }, { NULL, NULL } },
 		"disabled" },
+	{ "arq_avr_uzebox_wifi", "Uzebox Wi-Fi Adapter", NULL,
+		"Plugs in the Uzebox's Wi-Fi adapter, for the few programs that use it. The program can then connect to any "
+		"address, on the internet or your own network, and you're told of each. It needs no network name or password: "
+		"it uses this device's connection. Not in netplay.",
+		NULL, "link",
+		{ { "disabled", "Off" }, { "enabled", "On" }, { NULL, NULL } },
+		"disabled" },
 	{ "arq_avr_gdb", "GDB Server", NULL,
 		"For people who write games: lets GDB on this computer stop, step and look into the program, at port 2159 "
 		"(target remote :2159). It can't be reached from elsewhere. The game stops when GDB connects, and runs slower "
@@ -131,7 +139,7 @@ static struct retro_core_option_v2_category categories[] = {
 	{ "system", "System", "What the Arduboy is built with." },
 	{ "video", "Video", "The Arduboy's display and light, and the Uzebox's colors." },
 	{ "input", "Input", "How your controller works the console's." },
-	{ "link", "Link", "Two Arduboys played together." },
+	{ "link", "Link", "Two Arduboys played together, and the Uzebox's network." },
 	{ "advanced", "Advanced", "For people who write games." },
 	{ NULL, NULL, NULL },
 };
@@ -554,6 +562,32 @@ static void debugOption(void) {
 	}
 }
 
+// Each device of a netplay session runs the console, and the network would answer each differently
+static void wifiOption(void) {
+	static const struct OptionChoice choices[] = { { "disabled", 0 }, { "enabled", 1 } };
+	if (!isUzebox()) {
+		return;
+	}
+	int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+	bool const on = optionChoice(environ_cb, "arq_avr_uzebox_wifi", choices, sizeof(choices) / sizeof(*choices), 0) &&
+		!(environ_cb(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context) && context == RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY);
+	const struct EspNet* const net = on ? netGet() : NULL;
+	if (!net && uzebox.net) {
+		netCloseAll();
+	}
+	uzeboxPlugWifi(&uzebox, net);
+	if (net) {
+		netPoll();
+		const char* const host = netAsked();
+		if (host) {
+			char text[192];
+			snprintf(text, sizeof(text), "The game is connecting to %s", host);
+			struct retro_message message = { text, 240 };
+			environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+		}
+	}
+}
+
 // Runs the frame, or what of it a debugger lets it. False when the frame isn't over: it goes on in the next call.
 static bool runFrame(const uint16_t pads[2]) {
 	struct GdbTarget const target = debugTarget();
@@ -650,6 +684,7 @@ void retro_run(void) {
 	input_poll_cb();
 	optionsRefresh(environ_cb);
 	debugOption();
+	wifiOption();
 	pokeCheats();
 	bool const shown = frameShown();
 	unsigned const turns = turnPicture();
@@ -962,6 +997,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 void retro_unload_game(void) {
 	secondKeep();
 	gdbClose();
+	netCloseAll();
 	debugAsked = false;
 	arduboy.debug = uzebox.debug = NULL;
 	cartFree(&cart);
@@ -976,9 +1012,10 @@ unsigned retro_get_region(void) {
 // A state is a mark and a version, then the machine's struct as it stands
 #define STATE_MARK 0x56415141u  // "AQAV"
 // 1 since 0.1. When a machine's struct changes its number goes up and older states are converted. The Uzebox's 2 has
-// the mice after the machine and its 3 the keyboard after them; older ones load with those at rest.
+// the mice after the machine, its 3 the keyboard after them and its 4 the serial port and the Wi-Fi adapter; older ones
+// load with those at rest.
 #define ARDUBOY_STATE 1u
-#define UZEBOX_STATE 3u
+#define UZEBOX_STATE 4u
 
 static void* machineState(size_t* size) {
 	*size = isUzebox() ? uzeboxStateSize(&uzebox) : arduboyStateSize(&arduboy);
@@ -994,6 +1031,8 @@ static void stateHeader(uint32_t header[4]) {
 }
 
 _Static_assert(offsetof(struct Uzebox, keyboard) == offsetof(struct Uzebox, mice) + sizeof(uzebox.mice), "saved as one");
+_Static_assert(offsetof(struct Uzebox, serial) == offsetof(struct Uzebox, keyboard) + sizeof(uzebox.keyboard), "saved as one");
+_Static_assert(offsetof(struct Uzebox, wifi) == offsetof(struct Uzebox, serial) + sizeof(uzebox.serial), "saved as one");
 
 // What comes after the machine, in a state of that version: the Uzebox's ports, or the second Arduboy and both ends of
 // the link
@@ -1001,7 +1040,8 @@ static size_t restSize(uint32_t version) {
 	if (linked) {
 		return arduboyStateSize(&secondArduboy) + 2 * sizeof(struct Twi);
 	}
-	return !isUzebox() || version < 2 ? 0 : sizeof(uzebox.mice) + (version < 3 ? 0 : sizeof(uzebox.keyboard));
+	return !isUzebox() || version < 2 ? 0 : sizeof(uzebox.mice) + (version < 3 ? 0 : sizeof(uzebox.keyboard)) +
+		(version < 4 ? 0 : sizeof(uzebox.serial) + sizeof(uzebox.wifi));
 }
 
 size_t retro_serialize_size(void) {

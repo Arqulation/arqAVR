@@ -16,12 +16,12 @@ enum {
 	TIFR0 = 0x35, TIFR1 = 0x36, TIFR2 = 0x37, PCIFR = 0x3B, EIFR = 0x3C, EECR = 0x3F, GTCCR = 0x43, TCCR0A = 0x44, TCCR0B = 0x45, TCNT0 = 0x46,
 	OCR0A = 0x47, OCR0B = 0x48, SPCR = 0x4C, SPSR = 0x4D, SPDR = 0x4E, SMCR = 0x53, MCUSR = 0x54, WDTCSR = 0x60, TIMSK0 = 0x6E, TIMSK1 = 0x6F,
 	TIMSK2 = 0x70, ADCL = 0x78, ADCH = 0x79, ADCSRA = 0x7A, TCCR1A = 0x80, TCCR2A = 0xB0, TCCR2B = 0xB1, TCNT2 = 0xB2, OCR2A = 0xB3, OCR2B = 0xB4,
-	UCSR0A = 0xC0, UCSR1A = 0xC8,
+	UCSR0A = 0xC0, UCSR0B = 0xC1, UCSR0C = 0xC2, UDR0 = 0xC6, UCSR1A = 0xC8,
 };
 
 enum {
 	VECTOR_WDT = 8, VECTOR_T2_A = 9, VECTOR_T2_B = 10, VECTOR_T2_OVERFLOW = 11, VECTOR_T1_CAPTURE = 12, VECTOR_T1_A = 13, VECTOR_T1_B = 14,
-	VECTOR_T1_OVERFLOW = 15, VECTOR_T0_A = 16, VECTOR_T0_B = 17, VECTOR_T0_OVERFLOW = 18, VECTOR_SPI = 19, VECTOR_UDRE = 21, VECTOR_ADC = 24,
+	VECTOR_T1_OVERFLOW = 15, VECTOR_T0_A = 16, VECTOR_T0_B = 17, VECTOR_T0_OVERFLOW = 18, VECTOR_SPI = 19, VECTOR_RX = 20, VECTOR_UDRE = 21, VECTOR_TX = 22, VECTOR_ADC = 24,
 	VECTOR_EEPROM = 25,
 };
 
@@ -113,6 +113,26 @@ static void catchUp(struct Uzebox* u, unsigned timer) {
 	timerCatchUp(&u->s.timers[timer], u->s.cpu.cycles, NULL, NULL);
 }
 
+static void serialTo(struct Uzebox* u, uint64_t now) {
+	uint8_t* const d = u->s.data;
+	while (u->serial.done <= now || (u->net && u->wifi.next <= now)) {
+		if (u->serial.done <= now && (!u->net || u->serial.done <= u->wifi.next)) {
+			uint64_t const at = u->serial.done;
+			unsigned const bit = usartBit(d + UCSR0A);
+			uint8_t const v = usartShifted(&u->serial, d + UCSR0A);
+			if (u->net) {
+				espByte(&u->wifi, u->net, v, bit, at);
+			}
+		} else {
+			uint8_t v;
+			unsigned bit;
+			if (espRun(&u->wifi, u->net, u->wifi.next, &v, &bit)) {
+				usartReceive(&u->serial, d + UCSR0A, v, bit);
+			}
+		}
+	}
+}
+
 static void schedule(struct Uzebox* u) {
 	struct UzeboxState* const s = &u->s;
 	const uint8_t* const d = s->data;
@@ -146,7 +166,17 @@ static void schedule(struct Uzebox* u) {
 	LINE((d[ADCSRA] & 0x18) == 0x18, VECTOR_ADC);
 	SOON(s->watchdogAt);
 	LINE((d[WDTCSR] & 0xC0) == 0xC0, VECTOR_WDT);
-	LINE((d[UCSR0A + 1] & 0x28) == 0x28, VECTOR_UDRE);
+	serialTo(u, now);
+	SOON(u->serial.done);
+	if (u->net) {
+		SOON(u->wifi.next);
+	}
+	if (d[UCSR0B] & 0xE0) {
+		unsigned const on = usartStatus(&u->serial, 0) & d[UCSR0B];
+		LINE(on & 0x80, VECTOR_RX);
+		LINE(on & 0x40, VECTOR_TX);
+		LINE(on & 0x20, VECTOR_UDRE);
+	}
 #undef LINE
 #undef SOON
 	s->cpu.irq = irq;
@@ -168,6 +198,7 @@ static void taken(struct Uzebox* u, unsigned vector) {
 	case VECTOR_T2_B: t[UZEBOX_T2].flags &= (uint8_t) ~TIMER_B; break;
 	case VECTOR_T2_OVERFLOW: t[UZEBOX_T2].flags &= (uint8_t) ~TIMER_OVERFLOW; break;
 	case VECTOR_SPI: d[SPSR] &= 0x7F; break;
+	case VECTOR_TX: u->serial.sent = 0; break;
 	case VECTOR_ADC: d[ADCSRA] &= 0xEF; break;
 	// With a reset to follow, the interrupt's enable goes too, so the next time-out resets
 	case VECTOR_WDT: d[WDTCSR] &= d[WDTCSR] & 8 ? 0x3F : 0x7F; break;
@@ -285,6 +316,11 @@ static void portWrite(struct Uzebox* u, uint16_t at, uint8_t v) {
 	case PORTD: case DDRD:
 		d[at] = v;
 		sdSelect(&u->s.card, d[DDRD] & ~d[PORTD] & 0x40);
+		if (u->net) {
+			serialTo(u, u->s.cpu.cycles);
+			espResetLine(&u->wifi, u->net, d[DDRD] & ~d[PORTD] & 8, u->s.cpu.cycles);
+			schedule(u);
+		}
 		break;
 	default:
 		d[at] = v;
@@ -323,7 +359,14 @@ static uint8_t ioRead(struct Uzebox* u, uint16_t at) {
 		}
 		return now >= u->s.spiDone ? d[SPDR] = u->s.spiIn : d[SPDR];
 	case ADCSRA: return (uint8_t) (d[ADCSRA] | (u->s.adcDone != NEVER ? 0x40 : 0));
-	case UCSR0A: case UCSR1A: return d[at] | 0x20;  // always ready to send
+	case UCSR0A: serialTo(u, now); return usartStatus(&u->serial, d[UCSR0A]);
+	case UDR0: {
+		serialTo(u, now);
+		uint8_t const v = usartRead(&u->serial);
+		schedule(u);
+		return v;
+	}
+	case UCSR1A: return d[at] | 0x20;  // always ready to send
 	default:
 		if (at >= TCCR1A + 4 && at < TCCR1A + 12) {
 			catchUp(u, UZEBOX_T1);
@@ -402,7 +445,23 @@ static void ioWrite(struct Uzebox* u, uint16_t at, uint8_t v) {
 		break;
 	case ADCSRA: adcControl(u, v); break;
 	case ADCL: case ADCH: return;
-	case SPCR: case UCSR0A + 1: d[at] = v; break;
+	case SPCR: d[at] = v; break;
+	case UCSR0A:
+		serialTo(u, u->s.cpu.cycles);
+		d[at] = v & 3;
+		u->serial.sent &= !(v & 0x40);
+		break;
+	case UCSR0B:
+		serialTo(u, u->s.cpu.cycles);
+		d[at] = v & 0xFD;
+		if (!(v & 0x10)) {
+			u->serial.count = u->serial.overrun = 0;
+		}
+		break;
+	case UDR0:
+		serialTo(u, u->s.cpu.cycles);
+		usartWrite(&u->serial, d + UCSR0A, v, u->s.cpu.cycles);
+		break;
 	case TCCR1A: case TCCR1A + 1:
 		catchUp(u, UZEBOX_T1);
 		d[at] = v;
@@ -485,6 +544,11 @@ static void chipReset(struct Uzebox* u, uint8_t cause) {
 	}
 	s->temp = 0;
 	s->rom = (struct Eeprom) { 0, 0 };
+	usartReset(&u->serial);
+	s->data[UCSR0C] = 6;
+	if (u->net) {
+		espResetLine(&u->wifi, u->net, false, now);
+	}
 	s->spiDone = 0;
 	s->spiIn = 0;
 	spiRamSelect(&s->ram, false);
@@ -536,6 +600,15 @@ void uzeboxPlugKeyboard(struct Uzebox* u, bool keyboard) {
 	}
 }
 
+void uzeboxPlugWifi(struct Uzebox* u, const struct EspNet* net) {
+	if (net && !u->net) {
+		espStart(&u->wifi, u->s.cpu.cycles);
+	} else if (!net && u->net) {
+		memset(&u->wifi, 0, sizeof(u->wifi));
+	}
+	u->net = net;
+}
+
 void uzeboxReset(struct Uzebox* u) {
 	chipReset(u, 2);
 }
@@ -548,6 +621,9 @@ void uzeboxRun(struct Uzebox* u, const uint16_t pads[2]) {
 		u->frameDone = false;
 		s->buttons[0] = pads[0];
 		s->buttons[1] = pads[1];
+		if (u->net) {
+			espLook(&u->wifi, s->cpu.cycles);
+		}
 	}
 	u->midFrame = false;
 	schedule(u);
@@ -589,6 +665,13 @@ void uzeboxLoaded(struct Uzebox* u) {
 	snesMouseLoaded(&u->mice[0]);
 	snesMouseLoaded(&u->mice[1]);
 	uzeKeyboardLoaded(&u->keyboard);
+	usartLoaded(&u->serial);
+	espLoaded(&u->wifi);
+	if (!u->net) {
+		memset(&u->wifi, 0, sizeof(u->wifi));
+	} else if (!u->wifi.baudDefault) {
+		espStart(&u->wifi, s->cpu.cycles);
+	}
 	uint64_t const now = s->cpu.cycles;
 	u->midFrame = false;
 	s->frameStart = now;

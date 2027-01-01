@@ -19,9 +19,10 @@ if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/arqulators/CMakeLists.txt)
 endif()
 add_subdirectory(arqulators)
 
-add_library(avr-machines STATIC src/avr/avr.c src/avr/debug.c src/avr/gdb.c src/avr/timer.c src/avr/eeprom.c src/arduboy/ssd1306.c src/arduboy/w25q.c src/arduboy/twi.c src/cart/cart.c src/arduboy/arduboy.c src/uzebox/uzebox.c src/uzebox/spiram.c src/uzebox/snesmouse.c src/uzebox/keyboard.c src/uzebox/sdcard.c src/cart/card.c)
+add_library(avr-machines STATIC src/avr/avr.c src/avr/debug.c src/avr/gdb.c src/avr/timer.c src/avr/eeprom.c src/arduboy/ssd1306.c src/arduboy/w25q.c src/arduboy/twi.c src/cart/cart.c src/arduboy/arduboy.c src/uzebox/uzebox.c src/uzebox/spiram.c src/uzebox/snesmouse.c src/uzebox/keyboard.c src/uzebox/usart.c src/uzebox/esp8266.c src/uzebox/net.c src/uzebox/sdcard.c src/cart/card.c)
 target_include_directories(avr-machines PUBLIC src PRIVATE arqulators/deps/libretro-common/include)
-target_link_libraries(avr-machines PUBLIC ZLIB::ZLIB m)
+find_package(Threads REQUIRED)
+target_link_libraries(avr-machines PUBLIC ZLIB::ZLIB Threads::Threads ${CMAKE_DL_LIBS} m)
 target_compile_options(avr-machines PRIVATE -O3)
 
 # The libretro core
@@ -66,3 +67,8 @@ target_include_directories(avrrom PRIVATE arqulators/deps/libretro-common/includ
 add_executable(coretest tests/coretest.c)
 target_include_directories(coretest PRIVATE arqulators/libretro)
 target_link_libraries(coretest ZLIB::ZLIB dl)
+# The Uzebox's serial port and Wi-Fi adapter
+if(NOT WIN32)
+	add_executable(wifitest tests/wifitest.c)
+	target_link_libraries(wifitest avr-machines)
+endif()

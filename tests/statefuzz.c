@@ -51,6 +51,38 @@ static void damage(uint8_t* state, size_t size) {
 	}
 }
 
+// A network that does anything
+static void anyOpen(unsigned link, uint64_t id, const char* host, unsigned port) {
+	(void) link, (void) id, (void) port;
+	if (strlen(host) > 127) {
+		abort();
+	}
+}
+static enum EspLinkState anyState(unsigned link, uint64_t id) {
+	(void) link, (void) id;
+	return (enum EspLinkState) pick(5);
+}
+static int anyReady(unsigned link, uint64_t id, uint32_t at) {
+	(void) link, (void) id, (void) at;
+	return (int) pick(3000) - 1;
+}
+static uint8_t anyByte(unsigned link, uint64_t id, uint32_t at) {
+	(void) link, (void) id, (void) at;
+	return (uint8_t) pick(256);
+}
+static bool anySend(unsigned link, uint64_t id, uint32_t at, const uint8_t* bytes, unsigned count) {
+	(void) id, (void) at;
+	unsigned sum = 0;
+	for (unsigned i = 0; i < count; i++) {
+		sum += bytes[i];
+	}
+	return link < ESP_LINKS && sum != 1;
+}
+static void anyClose(unsigned link, uint64_t id) {
+	(void) link, (void) id;
+}
+static const struct EspNet anyNet = { anyOpen, anyState, anyReady, anyByte, anySend, anyClose };
+
 int main(int argc, char** argv) {
 	static uint8_t file[32 << 20];
 	static struct Cart cart;
@@ -115,6 +147,11 @@ int main(int argc, char** argv) {
 				if (!i) {
 					damage((uint8_t*) u.mice, sizeof(u.mice));
 					damage((uint8_t*) &u.keyboard, sizeof(u.keyboard));
+					uzeboxPlugWifi(&u, round & 4 ? &anyNet : NULL);
+					damage((uint8_t*) &u.serial, sizeof(u.serial));
+					damage((uint8_t*) &u.wifi, sizeof(u.wifi));
+					// The game is likely to leave the port alone, so it is on now and then
+					u.s.data[0xC1] = (uint8_t) (round & 8 ? 0x18 : u.s.data[0xC1]);
 				}
 				snesMouseMove(&u.mice[round & 1], (int) pick(60000) - 30000, (int) pick(60000) - 30000, pick(4));
 			}
